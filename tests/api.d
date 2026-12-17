@@ -59,6 +59,10 @@ unittest
     assert(io.params.sq_entries == 16);
     assert(io.params.cq_entries == 32);
 
+    // user_addr is used only with SetupFlags.NO_MMAP, the kernel reports 0 otherwise
+    assert(io.params.sq_off.user_addr == 0);
+    assert(io.params.cq_off.user_addr == 0);
+
     // fill submission queue
     foreach (_; 0..16) io.put(Nop());
     assert(io.capacity == 0);
