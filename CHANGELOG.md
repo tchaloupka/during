@@ -5,6 +5,14 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+
+### Added
+
+- `SubmissionQueueRingOffsets.user_addr` and `CompletionQueueRingOffsets.user_addr`
+  (Linux 6.5, `resv2` before): the addresses of the SQE array and of the rings memory used
+  with `SetupFlags.NO_MMAP`. `setup()` still rejects `NO_MMAP`.
+
 ## [0.7.0] - 2026-12-17
 
 Brings the uapi mirror up to Linux 7.3.

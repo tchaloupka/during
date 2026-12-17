@@ -1494,7 +1494,13 @@ struct SubmissionQueueRingOffsets
     /// index into array of `SubmissionEntry`s at offset `SUBMISSION_QUEUE_ENTRIES_OFFSET` in mmap()
     uint array;
 
-    private uint[3] resv; // reserved
+    private uint resv1; // reserved
+
+    /// User provided address of the memory holding the `SubmissionEntry` array (SQEs), used
+    /// only with `SetupFlags.NO_MMAP` (0 otherwise).
+    ///
+    /// C API: `user_addr` (from Linux 6.5, `resv2` before)
+    ulong user_addr;
 }
 
 enum SubmissionQueueFlags: uint
@@ -1562,7 +1568,12 @@ struct CompletionQueueRingOffsets
 
     CQRingFlags flags;             /// (available from Linux 5.8)
     private uint _resv1;
-    private ulong _resv2;
+
+    /// User provided address of the memory holding the rings (SQ and CQ, including the SQ
+    /// index array), used only with `SetupFlags.NO_MMAP` (0 otherwise).
+    ///
+    /// C API: `user_addr` (from Linux 6.5, `resv2` before)
+    ulong user_addr;
 }
 
 /// CompletionQueue ring flags
@@ -1913,11 +1924,13 @@ struct KernelTimespec
 
 static assert(CompletionEntry.sizeof == 16);
 static assert(CompletionQueueRingOffsets.sizeof == 40);
+static assert(CompletionQueueRingOffsets.user_addr.offsetof == 32);
 static assert(SetupParameters.sizeof == 120);
 static assert(SubmissionEntry.sizeof == 64);
 static assert(SubmissionEntry.attr_ptr.offsetof == 48);
 static assert(SubmissionEntry.attr_type_mask.offsetof == 56);
 static assert(SubmissionQueueRingOffsets.sizeof == 40);
+static assert(SubmissionQueueRingOffsets.user_addr.offsetof == 32);
 static assert(io_uring_napi.sizeof == 16);
 static assert(io_uring_zcrx_rqe.sizeof == 16);
 static assert(io_uring_zcrx_cqe.sizeof == 16);
