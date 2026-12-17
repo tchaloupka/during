@@ -2730,6 +2730,16 @@ int io_uring_setup(uint entries, scope ref SetupParameters p) @trusted
 }
 
 /**
+ * Size of the signal mask as the kernel takes it (`_NSIG / 8`): the `sigsetsize` of
+ * `io_uring_enter(2)` and the value for `io_uring_getevents_arg.sigmask_sz` and
+ * `io_uring_reg_wait.sigmask_sz`. Not `sigset_t.sizeof`, which is the larger libc type
+ * the kernel rejects with `-EINVAL`.
+ */
+version (MIPS32) enum size_t KERNEL_SIGSET_SIZE = 16;
+else version (MIPS64) enum size_t KERNEL_SIGSET_SIZE = 16;
+else enum size_t KERNEL_SIGSET_SIZE = 8;
+
+/**
  * Initiate and/or complete asynchronous I/O
  *
  * `io_uring_enter()` is used to initiate and complete I/O using the shared submission and
@@ -2783,7 +2793,7 @@ int io_uring_setup(uint entries, scope ref SetupParameters p) @trusted
 int io_uring_enter(int fd, uint to_submit, uint min_complete, EnterFlags flags, const sigset_t* sig = null)
 {
     pragma(inline);
-    return syscall(SYS_io_uring_enter, fd, to_submit, min_complete, flags, sig, sigset_t.sizeof);
+    return syscall(SYS_io_uring_enter, fd, to_submit, min_complete, flags, sig, KERNEL_SIGSET_SIZE);
 }
 
 /// ditto
@@ -2792,6 +2802,10 @@ int io_uring_enter(int fd, uint to_submit, uint min_complete, EnterFlags flags, 
     pragma(inline);
     // Passing an `io_uring_getevents_arg` requires `IORING_ENTER_EXT_ARG` — without it the
     // kernel interprets the pointer as a plain `sigset_t` and rejects the mismatched size.
+    // Not for `null`: with the flag the kernel would read the struct from it (`-EFAULT`).
+    if (args is null)
+        return syscall(SYS_io_uring_enter, fd, to_submit, min_complete,
+            flags & ~EnterFlags.EXT_ARG, null, size_t(0));
     return syscall(SYS_io_uring_enter, fd, to_submit, min_complete,
         flags | EnterFlags.EXT_ARG, args, io_uring_getevents_arg.sizeof);
 }
