@@ -14,9 +14,11 @@ jobs:
   build:
     name: "Build and test on ${{ matrix.dc }}"
     strategy:
+      fail-fast: false
       matrix:
         os: [ubuntu-latest]
-        dc: [dmd-latest, ldc-latest, dmd-2.094.2, ldc-1.24.0, dmd-2.091.1]
+        # ldc older than 1.41 links libxml2.so.2, which the runner image no longer has
+        dc: [dmd-latest, ldc-latest, dmd-2.094.2, ldc-1.41.0, dmd-2.091.1]
     runs-on: ${{ matrix.os }}
     steps:
     - uses: actions/checkout@v3
