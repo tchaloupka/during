@@ -19,6 +19,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   without a full memory barrier after the SQ tail store, so a wakeup of the kernel thread
   could be lost: the submitted requests stayed in the ring until the next submit and a
   wait for their completions could block. (#27)
+- `submitAndWait(want, args)` (and `submit(want, args)`) dropped `args` when there was
+  nothing to submit, so the wait ignored the signal mask and the timeout. (#31)
+- `submitAndWaitMinTimeout` only waited: pending SQEs weren't submitted. It returns the
+  number of submitted entries now (was 0), like `submitAndWait`. (#32)
+- A signal mask never worked: `io_uring_enter` and `submitAndWaitMinTimeout` passed
+  `sigset_t.sizeof` (the libc type, 128 bytes) as its size, which the kernel rejects with
+  `-EINVAL`, and after a submit the call then returned without waiting. The kernel's size
+  is used now, `KERNEL_SIGSET_SIZE` (also the value for `sigmask_sz` of
+  `io_uring_getevents_arg` and `io_uring_reg_wait`).
+- `io_uring_enter` with a `null` `io_uring_getevents_arg` set `IORING_ENTER_EXT_ARG` and
+  failed with `-EFAULT`; it is a wait without arguments now.
 
 ## [0.7.0] - 2026-12-17
 

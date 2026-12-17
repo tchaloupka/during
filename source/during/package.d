@@ -558,7 +558,7 @@ struct Uring
             payload.sq.submitted(r);
             return r;
         }
-        return wait(want); // just simple wait
+        return wait(want, args); // just simple wait
     }
 
     /// ditto
@@ -1256,9 +1256,13 @@ struct Uring
     }
 
     /**
-     * Submit pending SQEs and wait for at least `want` CQEs with an absolute timeout `ts`
+     * Submit pending SQEs and wait for at least `want` CQEs with a timeout `ts`
      * and a minimum wait `minWaitUsec` (the kernel will let through completions arriving
      * sooner than `ts` once it has waited at least `minWaitUsec` microseconds).
+     *
+     * Returns: Number of submitted entries on success, `-errno` on error. `-ETIME` comes
+     *          only when nothing was submitted and the timeout expired: after a submit the
+     *          count is returned also when the wait timed out, so check the completion queue.
      *
      * Note: Available from Linux 6.13
      */
@@ -1269,10 +1273,10 @@ struct Uring
     {
         io_uring_getevents_arg arg;
         arg.sigmask     = cast(ulong)cast(const(void*))sigmask;
-        arg.sigmask_sz  = sigmask is null ? 0 : sigset_t.sizeof;
+        arg.sigmask_sz  = sigmask is null ? 0 : cast(uint)KERNEL_SIGSET_SIZE;
         arg.min_wait_usec = minWaitUsec;
         arg.ts          = cast(ulong)cast(const(void*))&ts;
-        return wait!io_uring_getevents_arg(want, &arg);
+        return submitAndWait(want, &arg);
     }
 
     /**
