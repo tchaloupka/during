@@ -1318,7 +1318,7 @@ struct Uring
      * Register a NIC hardware receive queue for zerocopy receive. Requires a supported NIC
      * and is hence environment-dependent — the SQE-side counterpart is `IORING_OP_RECV_ZC`.
      *
-     * Note: Available from Linux 6.11
+     * Note: Available from Linux 6.15
      */
     int registerIfq(scope ref io_uring_zcrx_ifq_reg reg) @trusted
     in (payload !is null, "Uring hasn't been initialized yet")
@@ -1335,7 +1335,7 @@ struct Uring
      *
      * Returns: On success, returns 0. On error, `-errno` is returned.
      *
-     * Note: Available from Linux 6.16
+     * Note: Available from Linux 6.19
      */
     int registerZcrxCtrl(scope ref zcrx_ctrl ctrl) @trusted
     in (payload !is null, "Uring hasn't been initialized yet")
@@ -1366,7 +1366,7 @@ struct Uring
      * Install a classic-BPF filter rule that the kernel evaluates before accepting matching
      * SQEs. `bpf.filter.filter_ptr` points at `sock_filter` instructions.
      *
-     * Note: Available from Linux 6.16
+     * Note: Available from Linux 7.0
      */
     int registerBpfFilter(scope ref io_uring_bpf bpf) @trusted
     in (payload !is null, "Uring hasn't been initialized yet")
@@ -1378,13 +1378,14 @@ struct Uring
 
     /**
      * Same as `registerBpfFilter`, but installs the filter for the calling task instead of a
-     * ring: it applies to rings the task creates later (and is inherited by them). Mirrors
-     * liburing's `io_uring_register_bpf_filter_task`.
+     * ring: it applies to rings the task creates afterwards, is inherited by child tasks and
+     * can't be removed. Requires `PR_SET_NO_NEW_PRIVS` or `CAP_SYS_ADMIN` (`-EACCES` otherwise).
+     * Mirrors liburing's `io_uring_register_bpf_filter_task`.
      *
      * Returns: On success, returns 0. On error, `-errno` is returned.
      *
      * Note: This is a thin wrapper around `io_uring_register(-1, REGISTER_BPF_FILTER, &bpf, 1)`
-     * and does NOT require an initialized `Uring`. Available from Linux 6.16.
+     * and does NOT require an initialized `Uring`. Available from Linux 7.0.
      */
     static int registerBpfFilterTask(scope ref io_uring_bpf bpf) @trusted
     {
@@ -2779,7 +2780,7 @@ ref SubmissionEntry prepListen(return ref SubmissionEntry entry, int fd, int bac
  * Prepares async `epoll_wait(2)` (`IORING_OP_EPOLL_WAIT`). `events` receives up to
  * `maxEvents` ready events; the CQE's `res` field reports the number of events filled in.
  *
- * Note: Available from Linux 6.13
+ * Note: Available from Linux 6.15
  */
 ref SubmissionEntry prepEpollWait(return ref SubmissionEntry entry,
     int epfd, epoll_event[] events, uint flags = 0) @trusted
@@ -2797,7 +2798,7 @@ ref SubmissionEntry prepEpollWait(return ref SubmissionEntry entry,
  * one or more CQEs marked with `CQEFlags.MORE` (multishot) or a single CQE without `MORE`
  * (one-shot).
  *
- * Note: Available from Linux 6.13. Requires a configured NIC zerocopy-RX ifq, so this op is
+ * Note: Available from Linux 6.15. Requires a configured NIC zerocopy-RX ifq, so this op is
  * functionally testable only on hosts with a supported network interface.
  */
 ref SubmissionEntry prepRecvZc(return ref SubmissionEntry entry, int sockfd, uint len,
@@ -2814,7 +2815,7 @@ ref SubmissionEntry prepRecvZc(return ref SubmissionEntry entry, int sockfd, uin
  * must point into the registered buffer identified by `bufIndex`. `rwFlags` accepts the same
  * bits as `preadv2(2)` (e.g. `RWF_HIPRI`, `RWF_NOWAIT`).
  *
- * Note: Available from Linux 6.13
+ * Note: Available from Linux 6.15
  */
 ref SubmissionEntry prepReadvFixed(return ref SubmissionEntry entry,
     int fd, const(iovec)[] iovecs, long offset, ReadWriteFlags rwFlags, ushort bufIndex) @trusted
@@ -2830,7 +2831,7 @@ ref SubmissionEntry prepReadvFixed(return ref SubmissionEntry entry,
  * Prepares vectored write against a registered buffer (`IORING_OP_WRITEV_FIXED`). See
  * `prepReadvFixed` for parameter semantics.
  *
- * Note: Available from Linux 6.13
+ * Note: Available from Linux 6.15
  */
 ref SubmissionEntry prepWritevFixed(return ref SubmissionEntry entry,
     int fd, const(iovec)[] iovecs, long offset, ReadWriteFlags rwFlags, ushort bufIndex) @trusted
@@ -2847,7 +2848,7 @@ ref SubmissionEntry prepWritevFixed(return ref SubmissionEntry entry,
  * the write end on completion. `pipeFlags` accepts `O_CLOEXEC`, `O_DIRECT`, `O_NONBLOCK` —
  * same bits as the `flags` argument of `pipe2(2)`.
  *
- * Note: Available from Linux 6.14
+ * Note: Available from Linux 6.16
  */
 ref SubmissionEntry prepPipe(return ref SubmissionEntry entry,
     return ref int[2] fds, int pipeFlags = 0) @trusted
@@ -2863,7 +2864,7 @@ ref SubmissionEntry prepPipe(return ref SubmissionEntry entry,
  * The two ends land in consecutive table slots; on completion the CQE `res` reports the
  * starting slot.
  *
- * Note: Available from Linux 6.14
+ * Note: Available from Linux 6.16
  */
 ref SubmissionEntry prepPipeDirect(return ref SubmissionEntry entry,
     return ref int[2] fds, uint fileIndex, int pipeFlags = 0) @trusted
@@ -2880,7 +2881,7 @@ ref SubmissionEntry prepPipeDirect(return ref SubmissionEntry entry,
  * `SetupFlags.SQE128` — exposes the second-half SQE payload for kernels/code that need to
  * exercise the SQE128 layout.
  *
- * Note: Available from Linux 6.16
+ * Note: Available from Linux 6.19
  */
 ref SubmissionEntry prepNop128(return ref SubmissionEntry entry) @safe
 {

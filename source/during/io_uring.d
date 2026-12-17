@@ -797,18 +797,18 @@ enum Operation : ubyte
     BIND = 56,              /// `IORING_OP_BIND` - async bind(2)
     LISTEN = 57,            /// `IORING_OP_LISTEN` - async listen(2)
 
-    // available from Linux 6.13
+    // available from Linux 6.15
     RECV_ZC = 58,           /// `IORING_OP_RECV_ZC` - zero-copy receive (requires REGISTER_ZCRX_IFQ)
     EPOLL_WAIT = 59,        /// `IORING_OP_EPOLL_WAIT` - async epoll_wait(2)
 
-    // available from Linux 6.13
+    // available from Linux 6.15
     READV_FIXED = 60,       /// `IORING_OP_READV_FIXED` - vectored read against registered buffers
     WRITEV_FIXED = 61,      /// `IORING_OP_WRITEV_FIXED` - vectored write against registered buffers
 
-    // available from Linux 6.14
+    // available from Linux 6.16
     PIPE = 62,              /// `IORING_OP_PIPE` - async pipe(2)/pipe2(2)
 
-    // available from Linux 6.16 (SQE128 path)
+    // available from Linux 6.19 (SQE128 path)
     NOP128 = 63,            /// `IORING_OP_NOP128` - 128-byte NOP for testing SQE128 rings
     URING_CMD128 = 64,      /// `IORING_OP_URING_CMD128` - 128-byte uring_cmd
 }
@@ -1453,7 +1453,7 @@ enum SetupFeatures : uint
     /// Read/write SQEs support the `attr_ptr` / `attr_type_mask` extension fields.
     RW_ATTR = 1U << 16,
 
-    /// `IORING_FEAT_NO_IOWAIT` (from Linux 6.16)
+    /// `IORING_FEAT_NO_IOWAIT` (from Linux 6.15)
     /// The kernel can be told (via `io_uring_set_iowait`) not to account a ring's blocking
     /// reads as iowait.
     NO_IOWAIT = 1U << 17,
@@ -1817,7 +1817,7 @@ enum RegisterOpCode : uint
     /// Synchronously send an `IORING_OP_MSG_RING` SQE without owning a ring.
     REGISTER_SEND_MSG_RING   = 31,
 
-    /// `IORING_REGISTER_ZCRX_IFQ` (from Linux 6.11)
+    /// `IORING_REGISTER_ZCRX_IFQ` (from Linux 6.15)
     /// Register a NIC hardware receive queue for zerocopy RX.
     REGISTER_ZCRX_IFQ        = 32,
 
@@ -1833,11 +1833,11 @@ enum RegisterOpCode : uint
     /// Query various aspects of io_uring — see `linux/io_uring/query.h`.
     REGISTER_QUERY           = 35,
 
-    /// `IORING_REGISTER_ZCRX_CTRL` (from Linux 6.16)
+    /// `IORING_REGISTER_ZCRX_CTRL` (from Linux 6.19)
     /// Auxiliary zcrx control operations (subcommands defined by `enum zcrx_ctrl_op`).
     REGISTER_ZCRX_CTRL       = 36,
 
-    /// `IORING_REGISTER_BPF_FILTER` (from Linux 6.16)
+    /// `IORING_REGISTER_BPF_FILTER` (from Linux 7.0)
     /// Register a BPF program that filters completions before they reach userspace.
     REGISTER_BPF_FILTER      = 37,
 
@@ -1907,7 +1907,7 @@ enum EnterFlags: uint
     EXT_ARG_REG             = 1U << 6,
 
     /**
-     * `IORING_ENTER_NO_IOWAIT` (from Linux 6.16)
+     * `IORING_ENTER_NO_IOWAIT` (from Linux 6.15)
      *
      * Tell the kernel not to account time spent blocked in this enter call as iowait. Pairs
      * with `Uring.setIowait(false)`.
@@ -2164,7 +2164,7 @@ struct io_uring_file_index_range
  * `filter_ptr` points at an array of `struct sock_filter` instructions and `filter_len`
  * is the number of instructions in that array.
  *
- * Note: Available from Linux 6.16
+ * Note: Available from Linux 7.0
  */
 struct io_uring_bpf_filter
 {
@@ -2182,7 +2182,7 @@ static assert(io_uring_bpf_filter.sizeof == 64);
 /**
  * Argument for `IORING_REGISTER_BPF_FILTER`.
  *
- * Note: Available from Linux 6.16
+ * Note: Available from Linux 7.0
  */
 struct io_uring_bpf
 {
@@ -2536,7 +2536,7 @@ struct io_uring_zcrx_offsets
  * to this ring for zerocopy receive. `area_ptr` and `region_ptr` point at the userspace
  * buffer area and the io_uring memory region respectively.
  *
- * Note: Available from Linux 6.11. Functionally usable only on hosts with a supported NIC.
+ * Note: Available from Linux 6.15. Functionally usable only on hosts with a supported NIC.
  */
 struct io_uring_zcrx_ifq_reg
 {
