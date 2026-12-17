@@ -42,11 +42,13 @@ private void tcpPair(out int cli, out int acc)
     cli = socket(AF_INET, SOCK_STREAM, 0);
     assert(cli >= 0, "socket(cli)");
     auto cret = connect(cli, cast(sockaddr*)&actual, alen);
+    if (cret != 0) close(cli);
     assert(cret == 0, "connect()");
 
     sockaddr_in peer;
     socklen_t plen = peer.sizeof;
     acc = accept(srv, cast(sockaddr*)&peer, &plen);
+    if (acc < 0) close(cli);
     assert(acc >= 0, "accept()");
 }
 
