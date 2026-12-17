@@ -226,6 +226,44 @@ unittest
     io.popFront();
 }
 
+@("sqpoll wakeup")
+unittest
+{
+    import during;
+    import core.sys.posix.unistd : usleep;
+
+    Uring io;
+    SetupParameters params;
+    params.flags = SetupFlags.SQPOLL;
+    params.sq_thread_idle = 10; // ms
+
+    auto res = io.setup(16, params);
+    assert(res >= 0, "Error initializing IO");
+
+    // without a wait in `submit` the completion has to come from the kernel thread alone:
+    // first while it still polls, then after it went idle and has to be woken
+    foreach (i; 0 .. 4)
+    {
+        if (i >= 2) usleep(50_000); // let the thread go to sleep
+        res = io.putWith!((ref SubmissionEntry e, int i)
+            {
+                e.prepNop();
+                e.user_data = i;
+            })(i)
+        .submit();
+        assert(res == 1);
+
+        foreach (_; 0 .. 2000) // up to 2 s
+        {
+            if (!io.empty) break;
+            usleep(1000);
+        }
+        assert(!io.empty, "SQPOLL thread didn't process the request");
+        assert(io.front.user_data == i);
+        io.popFront();
+    }
+}
+
 // @("single mmap")
 // unittest
 // {
