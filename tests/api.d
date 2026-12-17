@@ -548,6 +548,92 @@ unittest
     assert(wr == 0 || wr == -ETIME, "getevents_arg wait rejected — IORING_ENTER_EXT_ARG missing?");
 }
 
+@("submitAndWait passes the wait args on with nothing to submit")
+unittest
+{
+    import core.sys.posix.unistd : alarm;
+
+    if (!checkKernelVersion(5, 11)) return; // EXT_ARG timespec wait
+
+    Uring io;
+    auto res = io.setup();
+    assert(res >= 0, "setup");
+
+    KernelTimespec ts = { tv_sec: 0, tv_nsec: 10_000_000 };
+    io_uring_getevents_arg arg;
+    arg.ts = cast(ulong)cast(void*)&ts;
+
+    // empty SQ and CQ: without the timeout from `arg` this would wait forever
+    alarm(10); // so that a regression fails instead of hanging the test run
+    auto wr = io.submitAndWait(1, &arg);
+    alarm(0);
+    assert(wr == -ETIME);
+}
+
+@("wait with a signal mask")
+unittest
+{
+    import core.sys.posix.signal : sigemptyset, sigset_t;
+    import core.sys.posix.unistd : alarm;
+
+    Uring io;
+    auto res = io.setup();
+    assert(res >= 0, "setup");
+
+    sigset_t mask;
+    sigemptyset(&mask);
+    KernelTimespec ts = { tv_sec: 0, tv_nsec: 20_000_000 };
+
+    alarm(10); // so that a regression fails instead of hanging the test run
+    scope (exit) alarm(0);
+
+    // the mask goes with the submit: the call has to wait for the timeout to fire
+    io.putWith!((ref SubmissionEntry e, ref KernelTimespec ts) { e.prepTimeout(ts); e.user_data = 1; })(ts);
+    auto wr = io.submitAndWait(1, &mask);
+    assert(wr == 1);
+    assert(!io.empty);
+    assert(io.front.user_data == 1);
+    io.popFront();
+
+    // and with the plain wait when there is nothing to submit
+    io.putWith!((ref SubmissionEntry e, ref KernelTimespec ts) { e.prepTimeout(ts); e.user_data = 2; })(ts);
+    assert(io.submit() == 1);
+    wr = io.submitAndWait(1, &mask);
+    assert(wr == 0);
+    assert(!io.empty);
+    assert(io.front.user_data == 2);
+    io.popFront();
+
+    // a typed null is a wait without arguments
+    io.putWith!((ref SubmissionEntry e, ref KernelTimespec ts) { e.prepTimeout(ts); e.user_data = 3; })(ts);
+    assert(io.submit() == 1);
+    wr = io.submitAndWait(1, cast(io_uring_getevents_arg*)null);
+    assert(wr == 0);
+    assert(!io.empty);
+    assert(io.front.user_data == 3);
+    io.popFront();
+}
+
+@("submitAndWaitMinTimeout submits the pending SQEs")
+unittest
+{
+    if (!checkKernelVersion(5, 11)) return; // EXT_ARG timespec wait
+
+    Uring io;
+    auto res = io.setup();
+    assert(res >= 0, "setup");
+
+    io.putWith!((ref SubmissionEntry e) { e.prepNop(); e.user_data = 7; });
+
+    KernelTimespec ts = { tv_sec: 1, tv_nsec: 0 };
+    auto wr = io.submitAndWaitMinTimeout(1, ts, 0);
+    assert(wr == 1); // one submitted; -ETIME when it only waited
+    assert(!io.empty);
+    assert(io.front.user_data == 7);
+    assert(io.front.res == 0);
+    io.popFront();
+}
+
 // Regression guard: on CQE_MIXED rings head/tail count 16-byte slots, so a 32-byte CQE spans
 // two. length() must report logical completions, not the raw slot span.
 @("cqe_mixed length counts logical CQEs not slots")
