@@ -31,6 +31,10 @@ unittest
     assert(e.file_index == 6);
 
     e = SubmissionEntry.init;
+    e.prepAcceptDirect(3, addr, addrlen, IORING_FILE_INDEX_ALLOC);
+    assert(e.file_index == IORING_FILE_INDEX_ALLOC);
+
+    e = SubmissionEntry.init;
     e.prepMultishotAccept(3, addr, addrlen);
     assert(e.opcode == Operation.ACCEPT);
     assert(e.ioprio & IORING_ACCEPT_MULTISHOT);
