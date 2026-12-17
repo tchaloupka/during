@@ -13,6 +13,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   (Linux 6.5, `resv2` before): the addresses of the SQE array and of the rings memory used
   with `SetupFlags.NO_MMAP`. `setup()` still rejects `NO_MMAP`.
 
+### Fixed
+
+- `SQPOLL`: `submit`, `submitAndWait` and `submitAndWaitReg` read `IORING_SQ_NEED_WAKEUP`
+  without a full memory barrier after the SQ tail store, so a wakeup of the kernel thread
+  could be lost: the submitted requests stayed in the ring until the next submit and a
+  wait for their completions could block. (#27)
+
 ## [0.7.0] - 2026-12-17
 
 Brings the uapi mirror up to Linux 7.3.
@@ -49,6 +56,7 @@ Brings the uapi mirror up to Linux 7.3.
 - The `registerWaitReg` non-page-aligned test no longer depends on where a stack array
   happens to land.
 
+[Unreleased]: https://github.com/tchaloupka/during/compare/v0.7.0...HEAD
 [0.7.0]: https://github.com/tchaloupka/during/compare/v0.6.0...v0.7.0
 
 ## [0.6.0] - 2026-10-09

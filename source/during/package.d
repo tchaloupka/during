@@ -472,7 +472,7 @@ struct Uring
             EnterFlags flags;
             if (payload.params.flags & SetupFlags.SQPOLL)
             {
-                if (_expect(payload.sq.flags & SubmissionQueueFlags.NEED_WAKEUP, false))
+                if (_expect(payload.sq.needsWakeup, false))
                     flags |= EnterFlags.SQ_WAKEUP;
                 else return len; // fast poll
             }
@@ -496,6 +496,9 @@ struct Uring
      * Flushes submission queue index to the kernel.
      * Doesn't call any syscall, it just advances the SQE queue for kernel.
      * This can be used with `IORING_SETUP_SQPOLL` when kernel polls the submission queue.
+     *
+     * Note: It doesn't wake the kernel thread when it sleeps (`IORING_SQ_NEED_WAKEUP`), the
+     * entries are then processed with the next `submit`.
      */
     void flush() @safe
     {
@@ -546,7 +549,7 @@ struct Uring
             EnterFlags flags = EnterFlags.GETEVENTS;
             if (payload.params.flags & SetupFlags.SQPOLL)
             {
-                if (_expect(payload.sq.flags & SubmissionQueueFlags.NEED_WAKEUP, false))
+                if (_expect(payload.sq.needsWakeup, false))
                     flags |= EnterFlags.SQ_WAKEUP;
             }
             if (payload.regRing) flags |= EnterFlags.ENTER_REGISTERED_RING;
@@ -1237,9 +1240,9 @@ struct Uring
         // EXT_ARG_REG requires EXT_ARG to also be set; the kernel reads `arg` as a byte offset
         // into the registered wait region and requires `argsz == io_uring_reg_wait.sizeof`.
         EnterFlags flags = EnterFlags.GETEVENTS | EnterFlags.EXT_ARG | EnterFlags.EXT_ARG_REG;
-        if (payload.params.flags & SetupFlags.SQPOLL)
+        if (len > 0 && (payload.params.flags & SetupFlags.SQPOLL))
         {
-            if (payload.sq.flags & SubmissionQueueFlags.NEED_WAKEUP)
+            if (payload.sq.needsWakeup)
                 flags |= EnterFlags.SQ_WAKEUP;
         }
         if (payload.regRing) flags |= EnterFlags.ENTER_REGISTERED_RING;
@@ -3068,6 +3071,21 @@ struct SubmissionQueue
         return cast(SubmissionQueueFlags)atomicLoad!(MemoryOrder.raw)(*kflags);
     }
 
+    /**
+     * `SQPOLL`: does the kernel thread sleep, so that it has to be woken by
+     * `EnterFlags.SQ_WAKEUP`? To be called after `flushTail`.
+     *
+     * The full barrier makes the tail store visible to the kernel before the flags are
+     * read. The kernel thread does the same in the opposite order before it sleeps (sets
+     * `NEED_WAKEUP`, barrier, reads the tail), so one side always sees the other's store.
+     * Without it the wakeup can be lost. Same as `io_uring_smp_mb()` in liburing.
+     */
+    bool needsWakeup() const @safe
+    {
+        fullBarrier();
+        return (flags & SubmissionQueueFlags.NEED_WAKEUP) != 0;
+    }
+
     bool full() const @safe pure { return entries == length; }
 
     size_t length() const @safe pure { return tail - head; }
@@ -3322,6 +3340,36 @@ private size_t roundUpToPage(size_t value, size_t pageSize) @safe pure nothrow @
 {
     if (pageSize == 0 || value > size_t.max - (pageSize - 1)) return 0;
     return ((value + pageSize - 1) / pageSize) * pageSize;
+}
+
+// Full (store -> load) memory barrier, `smp_mb()`.
+// Not just `core.atomic.atomicFence()`: it is `pure nothrow` and returns nothing, so older
+// dmd (seen with 2.091 - 2.098) removes the call with -O -release as one without an effect.
+// Must not be `pure` itself.
+private void fullBarrier() @trusted nothrow @nogc
+{
+    version (GNU)
+    {
+        import gcc.builtins : __atomic_thread_fence;
+        __atomic_thread_fence(5); // __ATOMIC_SEQ_CST
+    }
+    else
+    {
+        version (DigitalMars)
+        {
+            version (D_InlineAsm_X86_64) enum asmFence = true;
+            else version (D_InlineAsm_X86) enum asmFence = true;
+            else enum asmFence = false;
+        }
+        else enum asmFence = false;
+
+        static if (asmFence) asm nothrow @nogc { mfence; }
+        else
+        {
+            import core.atomic : atomicFence;
+            atomicFence(); // ldc: llvm fence instruction, never removed
+        }
+    }
 }
 
 // just a helper to use atomicStore more easily with older compilers
