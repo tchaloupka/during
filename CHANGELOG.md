@@ -43,6 +43,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   (7.0, not 6.16), `RECV_ZC`, `EPOLL_WAIT`, `READV_FIXED`, `WRITEV_FIXED` and their helpers
   (6.15, not 6.13), `PIPE` (6.16, not 6.14), `NOP128` / `URING_CMD128` (6.19, not 6.16),
   `IORING_FEAT_NO_IOWAIT` / `IORING_ENTER_NO_IOWAIT` (6.15, not 6.16).
+- `prepOpenatDirect`, `prepOpenat2Direct` and `prepAcceptDirect` with
+  `IORING_FILE_INDEX_ALLOC`: the index overflowed to 0, so the request silently became a
+  non-direct one returning a regular file descriptor.
 
 ## [0.7.0] - 2026-12-17
 

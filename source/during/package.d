@@ -1861,7 +1861,9 @@ ref SubmissionEntry prepAccept(ADDR)(return ref SubmissionEntry entry, int fd, r
 }
 
 /**
- * Same as `prepAccept`, but fd is put directly into fixed file table on `fileIndex`.
+ * Same as `prepAccept`, but fd is put directly into fixed file table on `fileIndex`
+ * (or `IORING_FILE_INDEX_ALLOC` to let the kernel pick a free slot, from Linux 5.19; the
+ * slot is then returned in the CQE's `res`).
  * Note: available from Linux 5.15
  */
 ref SubmissionEntry prepAcceptDirect(ADDR)(return ref SubmissionEntry entry, int fd, ref ADDR addr, ref socklen_t addrlen,
@@ -1869,7 +1871,7 @@ ref SubmissionEntry prepAcceptDirect(ADDR)(return ref SubmissionEntry entry, int
 {
     entry.prepRW(Operation.ACCEPT, fd, cast(void*)&addr, 0, cast(ulong)(cast(void*)&addrlen));
     entry.accept_flags = flags;
-    entry.file_index = fileIndex+1;
+    entry.file_index = (fileIndex == IORING_FILE_INDEX_ALLOC) ? IORING_FILE_INDEX_ALLOC : (fileIndex + 1);
     return entry;
 }
 
@@ -2015,14 +2017,16 @@ ref SubmissionEntry prepOpen(return ref SubmissionEntry entry, const(char)* path
 }
 
 /**
- * Same as `prepOpenat`, but fd is put directly into fixed file table on `fileIndex`.
+ * Same as `prepOpenat`, but fd is put directly into fixed file table on `fileIndex`
+ * (or `IORING_FILE_INDEX_ALLOC` to let the kernel pick a free slot, from Linux 5.19; the
+ * slot is then returned in the CQE's `res`).
  * Note: available from Linux 5.15
  */
 ref SubmissionEntry prepOpenatDirect(return ref SubmissionEntry entry, int fd, const(char)* path, int flags, uint mode, uint fileIndex)
 {
     entry.prepRW(Operation.OPENAT, fd, cast(void*)path, mode, 0);
     entry.open_flags = flags;
-    entry.file_index = fileIndex+1;
+    entry.file_index = (fileIndex == IORING_FILE_INDEX_ALLOC) ? IORING_FILE_INDEX_ALLOC : (fileIndex + 1);
     return entry;
 }
 
@@ -2193,13 +2197,15 @@ ref SubmissionEntry prepOpenat2(return ref SubmissionEntry entry, int fd, const 
 }
 
 /**
- * Same as `prepOpenat2`, but fd is put directly into fixed file table on `fileIndex`.
+ * Same as `prepOpenat2`, but fd is put directly into fixed file table on `fileIndex`
+ * (or `IORING_FILE_INDEX_ALLOC` to let the kernel pick a free slot, from Linux 5.19; the
+ * slot is then returned in the CQE's `res`).
  * Note: available from Linux 5.15
  */
  ref SubmissionEntry prepOpenat2Direct(return ref SubmissionEntry entry, int fd, const char *path, ref OpenHow how, uint fileIndex) @trusted
 {
     entry.prepRW(Operation.OPENAT2, fd, cast(void*)path, cast(uint)OpenHow.sizeof, cast(ulong)(cast(void*)&how));
-    entry.file_index = fileIndex+1;
+    entry.file_index = (fileIndex == IORING_FILE_INDEX_ALLOC) ? IORING_FILE_INDEX_ALLOC : (fileIndex + 1);
     return entry;
 }
 
