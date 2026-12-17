@@ -122,6 +122,13 @@ See also `Makefile` for other targets.
 This can be a problem as each `io_uring` consumes some pages from `memlock` limit (see `ulimit -l`).
 To avoid that, add `-- -t 1` to the command to run it single threaded.
 
+## Keeping up with the kernel
+
+`scripts/uapi-drift.py` compares the definitions here with the `io_uring` uapi headers of the
+latest released kernel and with liburing's helpers, and lists what is missing (nothing = in
+sync). Name mappings and deliberate omissions are in `scripts/uapi-map.json`; the kernel ref of
+the last sync is the `Last changes from:` line of `source/during/io_uring.d`.
+
 ## Benchmark
 
 See [echo_server](https://github.com/tchaloupka/during/tree/master/examples/echo_server) sample implementation.
