@@ -76,9 +76,12 @@ unittest
     if (res == -EINVAL) return;
     assert(res >= 0, "setup(R_DISABLED)");
 
-    io_uring_reg_wait[1] entries;
-    auto rr = io.registerWaitReg(entries[]);
-    assert(rr == -EINVAL, "registerWaitReg should reject stack-backed wait entries before syscall");
+    // The second entry of a page-aligned region is never page-aligned itself (a stack array
+    // could land on a page boundary by chance).
+    auto region = allocWaitRegRegion(2);
+    assert(region, "allocWaitRegRegion");
+    auto rr = io.registerWaitReg(region.entries[1 .. 2]);
+    assert(rr == -EINVAL, "registerWaitReg should reject non-page-aligned wait entries before syscall");
 }
 
 // Full round-trip through submitAndWaitReg. Pre-fix the EXT_ARG_REG enter was mis-wired
