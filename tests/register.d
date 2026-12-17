@@ -298,3 +298,49 @@ unittest
     assert(cqe.res == cast(int)payload.length, "fixed read via cloned buffer");
     assert(buf[0..payload.length] == payload[]);
 }
+
+// `IO_URING_QUERY_OPCODES` needs no ring, so it checks the `io_uring_query_*` layouts against
+// the running kernel. There's no `Uring` helper for queries yet, hence the raw syscall.
+@("query structs match the kernel (IORING_REGISTER_QUERY)")
+unittest
+{
+    if (!checkKernelVersion(6, 18)) return;
+
+    io_uring_query_opcode data;
+    io_uring_query_hdr hdr;
+    hdr.query_op = IO_URING_QUERY_OPCODES;
+    hdr.query_data = cast(ulong)cast(void*)&data;
+    hdr.size = cast(uint)data.sizeof;
+
+    immutable r = () @trusted {
+        return syscall(SYS_io_uring_register, -1, cast(uint)RegisterOpCode.REGISTER_QUERY, &hdr, 0);
+    }();
+    if (r < 0) return; // query not available (e.g. io_uring disabled or restricted)
+
+    assert(hdr.result == 0, "query failed");
+    assert(hdr.size <= data.sizeof);
+    assert(data.nr_request_opcodes > Operation.NOP128, "nr_request_opcodes");
+    assert(data.nr_register_opcodes > RegisterOpCode.REGISTER_QUERY, "nr_register_opcodes");
+    assert(data.nr_query_opcodes > IO_URING_QUERY_OPCODES, "nr_query_opcodes");
+    assert(data.feature_flags & SetupFeatures.NODROP, "feature_flags");
+    assert(data.ring_setup_flags & SetupFlags.SQPOLL, "ring_setup_flags");
+    assert(data.enter_flags & EnterFlags.GETEVENTS, "enter_flags");
+    assert(data.sqe_flags & SubmissionEntryFlags.IO_LINK, "sqe_flags");
+}
+
+@("SQE attribute fields overlay addr3")
+unittest
+{
+    io_uring_attr_pi pi;
+    SubmissionEntry sqe;
+    sqe.attr_ptr = cast(ulong)cast(void*)&pi;
+    sqe.attr_type_mask = IORING_RW_ATTR_FLAG_PI;
+    assert(sqe.addr3 == sqe.attr_ptr);
+    sqe.clear();
+    assert(sqe.attr_ptr == 0 && sqe.attr_type_mask == 0);
+}
+
+private:
+
+extern (C) int syscall(int sysno, ...) nothrow @nogc;
+enum SYS_io_uring_register = 427;

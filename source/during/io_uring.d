@@ -3,8 +3,10 @@
  *
  * See: https://github.com/torvalds/linux/blob/master/include/uapi/linux/io_uring.h
  *      https://github.com/torvalds/linux/blob/master/include/uapi/linux/io_uring/zcrx.h
+ *      https://github.com/torvalds/linux/blob/master/include/uapi/linux/io_uring/query.h
+ *      https://github.com/torvalds/linux/blob/master/include/uapi/linux/io_uring/bpf_filter.h
  *
- * Last changes from: 5200f5f493f79f14bbdc349e402a40dfb32f23c8 (20260517, v7.1-rc4)
+ * Last changes from: c03c1a14507dfaf8b856c2608f9ac216021fc222 (20261018, v7.3)
  */
 module during.io_uring;
 
@@ -121,6 +123,11 @@ struct SubmissionEntry
         {
             ulong addr3;
             ulong[1] __pad2;
+        }
+        struct
+        {
+            ulong attr_ptr;         /// from Linux 6.14 - pointer to attribute information (e.g. `io_uring_attr_pi`)
+            ulong attr_type_mask;   /// from Linux 6.14 - bit mask of attributes (`IORING_RW_ATTR_FLAG_*`)
         }
         /// `optval` for socket `uring_cmd` SET/GETSOCKOPT ops. From Linux 6.7.
         ulong optval;
@@ -648,7 +655,7 @@ enum IORING_NOP_TW                  = 1U << 4;
 enum IORING_NOP_CQE32               = 1U << 5;
 
 /// `IORING_RW_ATTR_FLAG_PI` (`sqe->attr_type_mask`). Marks the request as carrying a PI
-/// (protection information) attribute pointed at by `sqe->attr_ptr`. From Linux 6.13.
+/// (protection information) attribute pointed at by `sqe->attr_ptr`. From Linux 6.14.
 enum IORING_RW_ATTR_FLAG_PI         = 1U << 0;
 
 /// Subcommands carried in `sqe->cmd_op` for `IORING_OP_URING_CMD` socket operations.
@@ -1811,7 +1818,7 @@ enum RegisterOpCode : uint
     /// Register a user-provided memory region (currently used by the wait_reg API).
     REGISTER_MEM_REGION      = 34,
 
-    /// `IORING_REGISTER_QUERY` (from Linux 6.15)
+    /// `IORING_REGISTER_QUERY` (from Linux 6.18)
     /// Query various aspects of io_uring — see `linux/io_uring/query.h`.
     REGISTER_QUERY           = 35,
 
@@ -1908,6 +1915,8 @@ static assert(CompletionEntry.sizeof == 16);
 static assert(CompletionQueueRingOffsets.sizeof == 40);
 static assert(SetupParameters.sizeof == 120);
 static assert(SubmissionEntry.sizeof == 64);
+static assert(SubmissionEntry.attr_ptr.offsetof == 48);
+static assert(SubmissionEntry.attr_type_mask.offsetof == 56);
 static assert(SubmissionQueueRingOffsets.sizeof == 40);
 static assert(io_uring_napi.sizeof == 16);
 static assert(io_uring_zcrx_rqe.sizeof == 16);
@@ -2173,6 +2182,157 @@ struct io_uring_bpf
 static assert(io_uring_bpf.sizeof == 72);
 
 /**
+ * Context handed to a classic-BPF filter attached with `IORING_REGISTER_BPF_FILTER`. Filters
+ * load its fields by offset; `pdu_size` tells how much of the opcode specific union is valid.
+ *
+ * C API: `struct io_uring_bpf_ctx` (`linux/io_uring/bpf_filter.h`)
+ *
+ * Note: Available from Linux 7.0, the `connect` member from Linux 7.2
+ */
+struct io_uring_bpf_ctx
+{
+    /// `IORING_OP_SOCKET` data
+    static struct Socket
+    {
+        uint    family;
+        uint    type;
+        uint    protocol;
+    }
+
+    /// `IORING_OP_OPENAT` / `IORING_OP_OPENAT2` data (`struct open_how`)
+    static struct Open
+    {
+        ulong   flags;
+        ulong   mode;
+        ulong   resolve;
+    }
+
+    /// `IORING_OP_CONNECT` data. `port` and `v4_addr` are in network byte order; fields are
+    /// populated only when the request's `addr_len` covers them.
+    static struct Connect
+    {
+        uint        family;     /// `sa_family_t` zero-extended
+        ushort      port;
+        ubyte[2]    pad;
+        union
+        {
+            uint        v4_addr;
+            ubyte[16]   v6_addr;
+        }
+    }
+
+    ulong       user_data;
+    ubyte       opcode;
+    ubyte       sqe_flags;
+    ubyte       pdu_size;   /// size of aux data for filter
+    ubyte[5]    pad;
+    union
+    {
+        Socket  socket;
+        Open    open;
+        Connect connect;    /// from Linux 7.2
+    }
+}
+
+static assert(io_uring_bpf_ctx.sizeof == 40);
+static assert(io_uring_bpf_ctx.socket.offsetof == 16);
+static assert(io_uring_bpf_ctx.Connect.port.offsetof == 4);
+static assert(io_uring_bpf_ctx.Connect.v4_addr.offsetof == 8);
+
+/**
+ * Header of one query passed to `IORING_REGISTER_QUERY`. Queries can be chained through
+ * `next_entry`; `query_data` points at the `io_uring_query_*` struct selected by `query_op`
+ * and `size` is its size. The kernel stores the per-query outcome in `result`.
+ *
+ * C API: `struct io_uring_query_hdr` (`linux/io_uring/query.h`)
+ *
+ * Note: Available from Linux 6.18
+ */
+struct io_uring_query_hdr
+{
+    ulong       next_entry;
+    ulong       query_data;
+    uint        query_op;       /// `IO_URING_QUERY_*`
+    uint        size;
+    int         result;
+    uint[3]     __resv;
+}
+
+static assert(io_uring_query_hdr.sizeof == 40);
+
+/// `io_uring_query_hdr.query_op` values.
+enum IO_URING_QUERY_OPCODES    = 0;     /// `io_uring_query_opcode` (from Linux 6.18)
+enum IO_URING_QUERY_ZCRX       = 1;     /// `io_uring_query_zcrx` (from Linux 6.19)
+enum IO_URING_QUERY_SCQ        = 2;     /// `io_uring_query_scq` (from Linux 6.19)
+enum IO_URING_QUERY_ZCRX_EVENT = 3;     /// `io_uring_query_zcrx_event` (from Linux 7.2)
+
+/**
+ * `IO_URING_QUERY_OPCODES` result. Doesn't require a ring.
+ *
+ * Note: Available from Linux 6.18
+ */
+struct io_uring_query_opcode
+{
+    uint    nr_request_opcodes;     /// number of supported `IORING_OP_*` opcodes
+    uint    nr_register_opcodes;    /// number of supported `IORING_[UN]REGISTER_*` opcodes
+    ulong   feature_flags;          /// bitmask of all supported `IORING_FEAT_*` flags
+    ulong   ring_setup_flags;       /// bitmask of all supported `IORING_SETUP_*` flags
+    ulong   enter_flags;            /// bitmask of all supported `IORING_ENTER_*` flags
+    ulong   sqe_flags;              /// bitmask of all supported `IOSQE_*` flags
+    uint    nr_query_opcodes;       /// number of available query opcodes
+    uint    __pad;
+}
+
+static assert(io_uring_query_opcode.sizeof == 48);
+
+/**
+ * `IO_URING_QUERY_ZCRX` result.
+ *
+ * Note: Available from Linux 6.19
+ */
+struct io_uring_query_zcrx
+{
+    ulong   register_flags;     /// bitmask of supported `ZCRX_REG_*` flags
+    ulong   area_flags;         /// bitmask of all supported `IORING_ZCRX_AREA_*` flags
+    uint    nr_ctrl_opcodes;    /// number of supported `ZCRX_CTRL_*` opcodes
+    uint    features;           /// bitmask of available `ZCRX_FEATURE_*`
+    uint    rq_hdr_size;        /// refill ring header size
+    uint    rq_hdr_alignment;   /// alignment for the header
+    ulong   __resv2;
+}
+
+static assert(io_uring_query_zcrx.sizeof == 40);
+
+/**
+ * `IO_URING_QUERY_ZCRX_EVENT` result.
+ *
+ * Note: Available from Linux 7.2
+ */
+struct io_uring_query_zcrx_event
+{
+    uint        event_flags;            /// bitmask of supported `ZCRX_EVENT_*` flags
+    uint        stats_size;             /// size of `zcrx_stats`
+    uint        stats_off_alignment;    /// required alignment of `zcrx_event_desc.stats_offset`
+    uint        __resv1;
+    ulong[4]    __resv2;
+}
+
+static assert(io_uring_query_zcrx_event.sizeof == 48);
+
+/**
+ * `IO_URING_QUERY_SCQ` result.
+ *
+ * Note: Available from Linux 6.19
+ */
+struct io_uring_query_scq
+{
+    ulong   hdr_size;       /// SQ/CQ rings header size
+    ulong   hdr_alignment;  /// alignment for the header
+}
+
+static assert(io_uring_query_scq.sizeof == 16);
+
+/**
  * Single entry passed to `IORING_OP_FUTEX_WAITV`. Mirrors `struct futex_waitv` from
  * `<linux/futex.h>`.
  *
@@ -2376,8 +2536,12 @@ struct io_uring_zcrx_ifq_reg
     io_uring_zcrx_offsets offsets;
     uint        zcrx_id;
     uint        rx_buf_len;
-    ulong[3]    __resv;
+    ulong       event_desc;     /// from Linux 7.2 - pointer to `zcrx_event_desc`
+    ulong[2]    __resv;
 }
+
+static assert(io_uring_zcrx_ifq_reg.sizeof == 96);
+static assert(io_uring_zcrx_ifq_reg.event_desc.offsetof == 72);
 
 /// `io_uring_zcrx_ifq_reg.flags` — `enum zcrx_reg_flags`.
 enum ZCRX_REG_IMPORT = 1;           /// import an ifq registered by another ring
@@ -2385,10 +2549,42 @@ enum ZCRX_REG_NODEV  = 2;           /// register without binding to a netdev
 
 /// `enum zcrx_features` — feature bits for zcrx.
 enum ZCRX_FEATURE_RX_PAGE_SIZE = 1 << 0;
+enum ZCRX_FEATURE_EVENT        = 1 << 1;    /// from Linux 7.2 - zcrx events (`zcrx_event_desc`)
+
+/// `enum zcrx_event_type` - event selectors, used as bit positions in `zcrx_event_desc.type_mask`
+/// and as `zcrx_ctrl_arm_event.event_type`. From Linux 7.2.
+enum ZCRX_EVENT_ALLOC_FAIL = 0;     /// out of buffers
+enum ZCRX_EVENT_COPY       = 1;     /// frag copy fallback
+
+/// `zcrx_event_desc.flags` - `enum zcrx_event_desc_flags`.
+enum ZCRX_EVENT_DESC_FLAG_STATS = 1 << 0;   /// `stats_offset` holds a valid offset to a `zcrx_stats`
+
+/// Shared-memory zcrx statistics, placed in the refill ring region at
+/// `zcrx_event_desc.stats_offset`. From Linux 7.2.
+struct zcrx_stats
+{
+    ulong   copy_count;     /// cumulative copy-fallback CQEs
+    ulong   copy_bytes;     /// cumulative bytes copied
+}
+
+/// Event setup pointed at by `io_uring_zcrx_ifq_reg.event_desc`. From Linux 7.2.
+struct zcrx_event_desc
+{
+    ulong       user_data;
+    uint        type_mask;
+    uint        flags;          /// see `ZCRX_EVENT_DESC_FLAG_*`
+    ulong       stats_offset;   /// offset from the beginning of the refill ring region for stats
+    ulong[9]    __resv2;
+}
+
+static assert(zcrx_stats.sizeof == 16);
+static assert(zcrx_event_desc.sizeof == 96);
 
 /// Subcommand selector for `IORING_REGISTER_ZCRX_CTRL` (`zcrx_ctrl.op`) — `enum zcrx_ctrl_op`.
 enum ZCRX_CTRL_FLUSH_RQ = 0;        /// flush the refill queue
 enum ZCRX_CTRL_EXPORT   = 1;        /// export the zcrx area as a file descriptor
+enum ZCRX_CTRL_ARM_EVENT = 2;       /// re-arm a zcrx event (from Linux 7.2)
+enum ZCRX_CTRL_ADD_AREA  = 3;       /// add a buffer area to a registered ifq (from Linux 7.3)
 
 /// `ZCRX_CTRL_FLUSH_RQ` payload (reserved).
 struct zcrx_ctrl_flush_rq
@@ -2403,6 +2599,20 @@ struct zcrx_ctrl_export
     uint[11] __resv1;
 }
 
+/// `ZCRX_CTRL_ARM_EVENT` payload. From Linux 7.2.
+struct zcrx_ctrl_arm_event
+{
+    uint     event_type;        /// see `ZCRX_EVENT_*`
+    uint[11] __resv;
+}
+
+/// `ZCRX_CTRL_ADD_AREA` payload. From Linux 7.3.
+struct zcrx_ctrl_add_area
+{
+    ulong    area_ptr;          /// pointer to `io_uring_zcrx_area_reg`
+    ulong[5] __resv;
+}
+
 /// Argument to `IORING_REGISTER_ZCRX_CTRL`. `op` selects the subcommand (`zcrx_ctrl_op`).
 struct zcrx_ctrl
 {
@@ -2413,11 +2623,15 @@ struct zcrx_ctrl
     {
         zcrx_ctrl_export    zc_export;
         zcrx_ctrl_flush_rq  zc_flush;
+        zcrx_ctrl_arm_event zc_arm_event;
+        zcrx_ctrl_add_area  zc_area;
     }
 }
 
 static assert(zcrx_ctrl_flush_rq.sizeof == 48);
 static assert(zcrx_ctrl_export.sizeof == 48);
+static assert(zcrx_ctrl_arm_event.sizeof == 48);
+static assert(zcrx_ctrl_add_area.sizeof == 48);
 static assert(zcrx_ctrl.sizeof == 72);
 
 /// `io_uring_reg_wait.flags` bit — when set, `ts` carries a valid wait timeout.

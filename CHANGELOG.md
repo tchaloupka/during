@@ -5,6 +5,30 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+
+Brings the uapi mirror up to Linux 7.3.
+
+### Added
+
+- `SubmissionEntry.attr_ptr` / `attr_type_mask` (Linux 6.14), so `IORING_RW_ATTR_FLAG_PI`
+  with `io_uring_attr_pi` can actually be attached to a read/write request.
+- `linux/io_uring/query.h`: `io_uring_query_hdr`, `io_uring_query_opcode`,
+  `io_uring_query_zcrx`, `io_uring_query_scq`, `io_uring_query_zcrx_event` and the
+  `IO_URING_QUERY_*` selectors for `RegisterOpCode.REGISTER_QUERY`.
+- `io_uring_bpf_ctx`, the context seen by `REGISTER_BPF_FILTER` filters (socket, open and
+  connect data).
+- zcrx events (Linux 7.2): `ZCRX_FEATURE_EVENT`, `ZCRX_EVENT_*`, `zcrx_stats`,
+  `zcrx_event_desc`, `io_uring_zcrx_ifq_reg.event_desc`, `ZCRX_CTRL_ARM_EVENT` with
+  `zcrx_ctrl_arm_event`.
+- zcrx dynamic area provisioning (Linux 7.3): `ZCRX_CTRL_ADD_AREA` with
+  `zcrx_ctrl_add_area`.
+
+### Fixed
+
+- Docs: `IORING_REGISTER_QUERY` is available from Linux 6.18 and the read/write attribute
+  fields from 6.14.
+
 ## [0.6.0] - 2026-10-09
 
 ### Fixed
@@ -47,6 +71,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   unnoticed.
 - betterC tests build with DMD 2.098 (no `_memset32` dependency).
 
+[Unreleased]: https://github.com/tchaloupka/during/compare/v0.6.0...HEAD
 [0.6.0]: https://github.com/tchaloupka/during/compare/v0.5.0...v0.6.0
 
 ## [0.5.0] - 2026-05-19
