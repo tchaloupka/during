@@ -75,12 +75,12 @@ struct SubmissionEntry
         uint                hardlink_flags;     /// from Linux 5.15
         uint                xattr_flags;        /// from Linux 5.19
         uint                msg_ring_flags;     /// from Linux 6.0
-        uint                uring_cmd_flags;    /// from Linux 6.0
-        uint                futex_flags;        /// from Linux 6.1
-        uint                waitid_flags;       /// from Linux 6.5
-        uint                install_fd_flags;   /// from Linux 6.7
+        uint                uring_cmd_flags;    /// from Linux 6.1
+        uint                futex_flags;        /// from Linux 6.7
+        uint                waitid_flags;       /// from Linux 6.7
+        uint                install_fd_flags;   /// from Linux 6.8
         uint                nop_flags;          /// from Linux 6.10
-        uint                pipe_flags;         /// from Linux 6.10
+        uint                pipe_flags;         /// from Linux 6.16
     }
 
     ulong user_data;                        /// data to be passed back at completion time
@@ -96,8 +96,8 @@ struct SubmissionEntry
     union
     {
         int splice_fd_in;
-        uint file_index;        /// from Linux 5.5
-        uint zcrx_ifq_idx;      /// from Linux 6.8 — index into the registered zcrx ifq table
+        uint file_index;        /// from Linux 5.15
+        uint zcrx_ifq_idx;      /// from Linux 6.15 — index into the registered zcrx ifq table
         uint optlen;            /// from Linux 6.7 — option length for socket cmd ops
 
         /// `addr_len` is used by `prepSendSetAddr` / `prepSendto` to carry the address length
@@ -109,7 +109,7 @@ struct SubmissionEntry
         }
         /// One-byte payload at the same offset as `addr_len`; selects the write stream for
         /// rw ops on file systems that expose multiple streams (e.g. zoned namespaces). From
-        /// Linux 7.1.
+        /// Linux 6.16.
         struct
         {
             ubyte write_stream;
@@ -446,7 +446,7 @@ enum TimeoutFlags : uint
     MULTISHOT = 1U << 6,
 
     /**
-     * `IORING_TIMEOUT_IMMEDIATE_ARG` (from Linux 6.18)
+     * `IORING_TIMEOUT_IMMEDIATE_ARG` (from Linux 7.1)
      *
      * If set, `sqe->addr` is interpreted as a timeout value in nanoseconds rather than a
      * pointer to a `KernelTimespec`. Lets callers avoid pinning a timespec on the stack
@@ -544,7 +544,7 @@ enum CancelFlags : uint
     /// the time.
     CANCEL_ANY = 1U << 2,
 
-    /// `IORING_ASYNC_CANCEL_FD_FIXED` (from Linux 6.1)
+    /// `IORING_ASYNC_CANCEL_FD_FIXED` (from Linux 6.0)
     /// Like `CANCEL_FD`, but `sqe->fd` is interpreted as a registered-files index.
     CANCEL_FD_FIXED = 1U << 3,
 
@@ -585,7 +585,7 @@ enum IORING_SEND_ZC_REPORT_USAGE    = 1U << 3;
 enum IORING_RECVSEND_BUNDLE         = 1U << 4;
 
 /// Used with `IORING_OP_SEND` to indicate `sqe->addr` points at a `struct iovec` array. The
-/// effect is similar to `IORING_OP_SENDMSG` without the header overhead. From Linux 7.0.
+/// effect is similar to `IORING_OP_SENDMSG` without the header overhead. From Linux 6.17.
 enum IORING_SEND_VECTORIZED         = 1U << 5;
 
 /// Reported in `cqe.res` of an `IORING_CQE_F_NOTIF` CQE if `IORING_SEND_ZC_REPORT_USAGE` was set
@@ -607,7 +607,7 @@ enum IO_URING_BPF_FILTER_SZ_STRICT  = 1U << 1;
 enum IO_URING_BPF_CMD_FILTER        = 1;
 
 /// `MSG_RING` flag (`sqe->msg_ring_flags`). When set, the target CQE is allocated but not
-/// actually posted — useful for prefetch-style notifications. From Linux 6.5.
+/// actually posted — useful for prefetch-style notifications. From Linux 6.0.
 enum IORING_MSG_RING_CQE_SKIP       = 1U << 0;
 
 /// `MSG_RING` flag (`sqe->msg_ring_flags`). When set, the kernel passes the value stored in
@@ -623,7 +623,7 @@ enum IORING_MSG_DATA                = 0;
 enum IORING_MSG_SEND_FD             = 1;
 
 /// `IORING_OP_URING_CMD` / `URING_CMD128` flag (`sqe->uring_cmd_flags`). Use the registered
-/// buffer addressed by `sqe->buf_index` for the command's data payload. From Linux 6.0.
+/// buffer addressed by `sqe->buf_index` for the command's data payload. From Linux 6.1.
 enum IORING_URING_CMD_FIXED         = 1U << 0;
 
 /// `IORING_OP_URING_CMD` flag (from Linux 6.18). Multishot uring_cmd; must be combined with
@@ -634,7 +634,7 @@ enum IORING_URING_CMD_MULTISHOT     = 1U << 1;
 enum IORING_URING_CMD_MASK          = IORING_URING_CMD_FIXED | IORING_URING_CMD_MULTISHOT;
 
 /// `IORING_OP_NOP` flag (`sqe->nop_flags`). Inject the result code from `sqe->len` into the
-/// CQE's `res` field. Useful for testing error-handling paths. From Linux 6.13.
+/// CQE's `res` field. Useful for testing error-handling paths. From Linux 6.10.
 enum IORING_NOP_INJECT_RESULT       = 1U << 0;
 
 /// `IORING_OP_NOP` flag — make the NOP go through the file table path (kernel test hook).
@@ -647,7 +647,7 @@ enum IORING_NOP_FIXED_FILE          = 1U << 2;
 /// `IORING_OP_NOP` flag — make the NOP go through the fixed-buffers path. From Linux 6.13.
 enum IORING_NOP_FIXED_BUFFER        = 1U << 3;
 
-/// `IORING_OP_NOP` flag — defer the NOP completion to task_work. From Linux 6.13.
+/// `IORING_OP_NOP` flag — defer the NOP completion to task_work. From Linux 6.17.
 enum IORING_NOP_TW                  = 1U << 4;
 
 /// `IORING_OP_NOP` flag — post a 32-byte CQE for this NOP. Requires `SetupFlags.CQE32` or
@@ -673,11 +673,11 @@ enum BLOCK_URING_CMD_DISCARD      = 0;
 /// Accept flags stored in sqe->ioprio (since Linux 5.19)
 enum IORING_ACCEPT_MULTISHOT  = 1U << 0;
 
-/// `IORING_ACCEPT_DONTWAIT` (from Linux 6.6) — never wait, return `-EAGAIN` immediately if
+/// `IORING_ACCEPT_DONTWAIT` (from Linux 6.10) — never wait, return `-EAGAIN` immediately if
 /// no connection is pending.
 enum IORING_ACCEPT_DONTWAIT   = 1U << 1;
 
-/// `IORING_ACCEPT_POLL_FIRST` (from Linux 6.6) — arm poll first, skip the initial accept
+/// `IORING_ACCEPT_POLL_FIRST` (from Linux 6.10) — arm poll first, skip the initial accept
 /// attempt. Reduces useless syscalls in event-loop-style accept patterns.
 enum IORING_ACCEPT_POLL_FIRST = 1U << 2;
 
@@ -778,19 +778,25 @@ enum Operation : ubyte
 
     // available from Linux 6.0
     SEND_ZC = 47,           /// `IORING_OP_SEND_ZC` - zero-copy send
-    SENDMSG_ZC = 48,        /// `IORING_OP_SENDMSG_ZC` - zero-copy sendmsg
 
     // available from Linux 6.1
+    SENDMSG_ZC = 48,        /// `IORING_OP_SENDMSG_ZC` - zero-copy sendmsg
+
+    // available from Linux 6.7
     READ_MULTISHOT = 49,    /// `IORING_OP_READ_MULTISHOT` - multishot read into a buffer group
 
-    // available from Linux 6.5
+    // available from Linux 6.7
     WAITID = 50,            /// `IORING_OP_WAITID` - async waitid(2)
 
     // available from Linux 6.7
     FUTEX_WAIT = 51,        /// `IORING_OP_FUTEX_WAIT` - async futex(2) FUTEX_WAIT
     FUTEX_WAKE = 52,        /// `IORING_OP_FUTEX_WAKE` - async futex(2) FUTEX_WAKE
     FUTEX_WAITV = 53,       /// `IORING_OP_FUTEX_WAITV` - async futex_waitv(2)
+
+    // available from Linux 6.8
     FIXED_FD_INSTALL = 54,  /// `IORING_OP_FIXED_FD_INSTALL` - turn a registered direct fd into a real fd
+
+    // available from Linux 6.9
     FTRUNCATE = 55,         /// `IORING_OP_FTRUNCATE` - async ftruncate(2)
 
     // available from Linux 6.11
@@ -986,12 +992,12 @@ enum CQEFlags : uint
     /// `IORING_OP_SENDMSG_ZC`.
     NOTIF = 1U << 3,
 
-    /// `IORING_CQE_F_BUF_MORE` (from Linux 6.8)
+    /// `IORING_CQE_F_BUF_MORE` (from Linux 6.12)
     /// If set, the buffer ID set in the completion will be reused for the
     /// next completion from the same buffer ring (partial consumption).
     BUF_MORE = 1U << 4,
 
-    /// `IORING_CQE_F_SKIP` (from Linux 6.8)
+    /// `IORING_CQE_F_SKIP` (from Linux 6.18)
     /// If set, the application must ignore this CQE. Used internally for
     /// chained completions.
     SKIP = 1U << 5,
@@ -1000,7 +1006,7 @@ enum CQEFlags : uint
     /// Marks a 32-byte CQE in a ring configured with `SetupFlags.CQE_MIXED`.
     F_32 = 1U << 15,
 
-    /// `IORING_CQE_F_TSTAMP_HW` (from Linux 6.18)
+    /// `IORING_CQE_F_TSTAMP_HW` (from Linux 6.17)
     /// Set on `SOCKET_URING_OP_TX_TIMESTAMP` notification CQEs to indicate the timestamp
     /// originates from the NIC hardware rather than the kernel software clock.
     F_TSTAMP_HW = 1U << IORING_TIMESTAMP_HW_SHIFT,
@@ -1033,7 +1039,7 @@ struct SetupParameters
     /// `IORING_OFF_SQES`: mmap offset for submission entries
     enum ulong SUBMISSION_QUEUE_ENTRIES_OFFSET = 0x10000000UL;
     /// `IORING_OFF_PBUF_RING`: base mmap offset for provided buffer rings. Combine with a
-    /// per-group offset (`bgid << IORING_OFF_PBUF_SHIFT`). From Linux 6.0.
+    /// per-group offset (`bgid << IORING_OFF_PBUF_SHIFT`). From Linux 6.4.
     enum ulong PROVIDED_BUFFER_RING_OFFSET   = 0x80000000UL;
     /// Bit position used to encode the buffer-group id into the mmap offset above.
     enum uint  PROVIDED_BUFFER_RING_SHIFT    = 16;
@@ -1288,14 +1294,14 @@ enum SetupFlags : uint
     CQE_MIXED = 1U << 18,
 
     /**
-     * `IORING_SETUP_SQE_MIXED` (from Linux 6.18)
+     * `IORING_SETUP_SQE_MIXED` (from Linux 6.19)
      *
      * Allow a mix of 64- and 128-byte SQEs in the same ring.
      */
     SQE_MIXED = 1U << 19,
 
     /**
-     * `IORING_SETUP_SQ_REWIND` (from Linux 6.18)
+     * `IORING_SETUP_SQ_REWIND` (from Linux 7.0)
      *
      * Requires `NO_SQARRAY` and is incompatible with `SQPOLL`. Lets the application rewind
      * the SQ tail to retry SQEs that have not yet been processed.
@@ -1445,11 +1451,11 @@ enum SetupFeatures : uint
     /// The kernel recognises `IORING_RECVSEND_BUNDLE` on send/recv SQEs.
     RECVSEND_BUNDLE = 1U << 14,
 
-    /// `IORING_FEAT_MIN_TIMEOUT` (from Linux 6.13)
+    /// `IORING_FEAT_MIN_TIMEOUT` (from Linux 6.12)
     /// `io_uring_getevents_arg.min_wait_usec` is honoured by the kernel.
     MIN_TIMEOUT = 1U << 15,
 
-    /// `IORING_FEAT_RW_ATTR` (from Linux 6.13)
+    /// `IORING_FEAT_RW_ATTR` (from Linux 6.14)
     /// Read/write SQEs support the `attr_ptr` / `attr_type_mask` extension fields.
     RW_ATTR = 1U << 16,
 
@@ -1805,15 +1811,15 @@ enum RegisterOpCode : uint
     /// `IORING_UNREGISTER_NAPI` (from Linux 6.9)
     UNREGISTER_NAPI          = 28,
 
-    /// `IORING_REGISTER_CLOCK` (from Linux 6.10)
+    /// `IORING_REGISTER_CLOCK` (from Linux 6.12)
     /// Select the clock source used by ring-side timeouts.
     REGISTER_CLOCK           = 29,
 
-    /// `IORING_REGISTER_CLONE_BUFFERS` (from Linux 6.10)
+    /// `IORING_REGISTER_CLONE_BUFFERS` (from Linux 6.12)
     /// Clone the registered buffer table from a source ring into this ring.
     REGISTER_CLONE_BUFFERS   = 30,
 
-    /// `IORING_REGISTER_SEND_MSG_RING` (from Linux 6.10)
+    /// `IORING_REGISTER_SEND_MSG_RING` (from Linux 6.13)
     /// Synchronously send an `IORING_OP_MSG_RING` SQE without owning a ring.
     REGISTER_SEND_MSG_RING   = 31,
 
@@ -1821,7 +1827,7 @@ enum RegisterOpCode : uint
     /// Register a NIC hardware receive queue for zerocopy RX.
     REGISTER_ZCRX_IFQ        = 32,
 
-    /// `IORING_REGISTER_RESIZE_RINGS` (from Linux 6.12)
+    /// `IORING_REGISTER_RESIZE_RINGS` (from Linux 6.13)
     /// Resize the SQ / CQ of an existing ring without re-creating it.
     REGISTER_RESIZE_RINGS    = 33,
 
@@ -1890,7 +1896,7 @@ enum EnterFlags: uint
     ENTER_REGISTERED_RING   = 1U << 4,
 
     /**
-     * `IORING_ENTER_ABS_TIMER` (from Linux 6.10)
+     * `IORING_ENTER_ABS_TIMER` (from Linux 6.12)
      *
      * Interpret `io_uring_getevents_arg.ts` as an absolute deadline against the clock
      * registered with `registerClock` (default `CLOCK_MONOTONIC`).
@@ -2012,7 +2018,7 @@ static assert(io_uring_task_restriction.sizeof == 16);
  * PI (protection information) attribute, pointed at by `sqe->attr_ptr` when the request carries
  * `IORING_RW_ATTR_FLAG_PI` in `sqe->attr_type_mask`.
  *
- * Note: Available from Linux 6.13
+ * Note: Available from Linux 6.14
  */
 struct io_uring_attr_pi
 {
@@ -2375,7 +2381,7 @@ struct io_uring_buf_status
 
 /// `io_uring_napi.opcode` values.
 /// Note: A zero-initialised `io_uring_napi` selects `REGISTER_OP` for backward
-/// compatibility with the original (pre-6.18) two-field layout.
+/// compatibility with the original (pre-6.13) two-field layout.
 enum IO_URING_NAPI_REGISTER_OP   = 0;  /// register/unregister (backward-compatible default)
 enum IO_URING_NAPI_STATIC_ADD_ID = 1;  /// add a napi id to the static tracking list
 enum IO_URING_NAPI_STATIC_DEL_ID = 2;  /// remove a napi id from the static tracking list
@@ -2390,18 +2396,18 @@ enum IO_URING_NAPI_TRACKING_INACTIVE = 255;
  * behaviour for the ring. `busy_poll_to` is the busy-poll timeout in microseconds.
  *
  * The struct has a backward-compatible layout: zero-initialised callers leave `opcode` and
- * `op_param` at 0, selecting the original register/unregister behaviour. Linux 6.18+ users
+ * `op_param` at 0, selecting the original register/unregister behaviour. Linux 6.13+ users
  * can write `IO_URING_NAPI_STATIC_*` into `opcode` to manage the static NAPI tracking list.
  *
- * Note: Available from Linux 6.9 (extended in 6.18 with opcode/op_param)
+ * Note: Available from Linux 6.9 (extended in 6.13 with opcode/op_param)
  */
 struct io_uring_napi
 {
     uint        busy_poll_to;       /// busy-poll timeout in microseconds
     ubyte       prefer_busy_poll;   /// boolean: prefer busy polling over interrupts
-    ubyte       opcode;             /// `IO_URING_NAPI_*` op selector (6.18+)
+    ubyte       opcode;             /// `IO_URING_NAPI_*` op selector (6.13+)
     ubyte[2]    pad;
-    uint        op_param;           /// per-op argument: tracking-strategy or napi id (6.18+)
+    uint        op_param;           /// per-op argument: tracking-strategy or napi id (6.13+)
     uint        resv;
 }
 
@@ -2410,7 +2416,7 @@ struct io_uring_napi
  * from `KernelTimespec` (which uses signed fields, matching `struct __kernel_timespec`).
  * Used by the TX_TIMESTAMP CQE payload and a few zcrx structs.
  *
- * Note: Available from Linux 6.18
+ * Note: Available from Linux 6.17
  */
 struct io_timespec
 {
@@ -2458,7 +2464,7 @@ struct io_uring_zcrx_area_reg
  * Argument for `IORING_REGISTER_CLOCK`. `clockid` is a `CLOCK_*` value from `<time.h>`
  * (e.g. `CLOCK_MONOTONIC`, `CLOCK_REALTIME`, `CLOCK_BOOTTIME`).
  *
- * Note: Available from Linux 6.10
+ * Note: Available from Linux 6.12
  */
 struct io_uring_clock_register
 {
@@ -2475,7 +2481,7 @@ enum IORING_REGISTER_DST_REPLACE    = 1U << 1;
  * identified by `src_fd` into this ring starting at slot `dst_off`. `nr == 0` clones all of
  * source's registered buffers.
  *
- * Note: Available from Linux 6.10
+ * Note: Available from Linux 6.12
  */
 struct io_uring_clone_buffers
 {

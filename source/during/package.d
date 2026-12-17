@@ -1113,7 +1113,7 @@ struct Uring
      * Select the clock source used for ring-side timeouts (e.g. `IORING_OP_TIMEOUT`).
      * `clockid` is one of the `CLOCK_*` values from `<time.h>`.
      *
-     * Note: Available from Linux 6.10
+     * Note: Available from Linux 6.12
      */
     int registerClock(uint clockid) @trusted
     in (payload !is null, "Uring hasn't been initialized yet")
@@ -1131,7 +1131,7 @@ struct Uring
      * ring must not already have buffers registered unless `flags` includes
      * `IORING_REGISTER_DST_REPLACE`.
      *
-     * Note: Available from Linux 6.10
+     * Note: Available from Linux 6.12
      */
     int cloneBuffers(ref const Uring src, uint flags = 0) @trusted
     in (payload !is null, "Uring hasn't been initialized yet")
@@ -1144,7 +1144,7 @@ struct Uring
      * Clone a sub-range of registered buffers from `src`. `nr == 0` is shorthand for "clone
      * the whole source table starting at `srcOff`".
      *
-     * Note: Available from Linux 6.10
+     * Note: Available from Linux 6.13
      */
     int cloneBuffersOffset(ref const Uring src, uint dstOff, uint srcOff, uint nr, uint flags) @trusted
     in (payload !is null, "Uring hasn't been initialized yet")
@@ -1167,7 +1167,7 @@ struct Uring
      * unmaps and re-mmaps the rings to point at the kernel's new regions. Fails (with
      * `-EINVAL`) on rings created with `IORING_SETUP_NO_MMAP`.
      *
-     * Note: Available from Linux 6.12
+     * Note: Available from Linux 6.13
      */
     int resizeRings(ref SetupParameters newParams) @trusted
     in (payload !is null, "Uring hasn't been initialized yet")
@@ -1305,7 +1305,7 @@ struct Uring
      * ring fd.
      *
      * Note: This is a thin wrapper around `io_uring_register(-1, REGISTER_SEND_MSG_RING, sqe, 1)`
-     * and does NOT require an initialized `Uring`. Available from Linux 6.10.
+     * and does NOT require an initialized `Uring`. Available from Linux 6.13.
      */
     static int sendMsgRingSync(ref SubmissionEntry sqe) @trusted
     {
@@ -2155,7 +2155,7 @@ ref SubmissionEntry prepRecv(return ref SubmissionEntry entry,
 /**
  * Variant that uses registered buffers group.
  *
- * Note: Available from Linux 5.6
+ * Note: Available from Linux 5.7
  */
 ref SubmissionEntry prepRecv(return ref SubmissionEntry entry,
     int sockfd, ushort gid, uint len, MsgFlags flags = MsgFlags.NONE) @safe
@@ -2654,7 +2654,7 @@ ref SubmissionEntry prepReadMultishot(return ref SubmissionEntry entry,
  *      options = wait options (e.g. `WEXITED | WSTOPPED`)
  *      flags   = currently unused, pass 0
  *
- * Note: Available from Linux 6.5
+ * Note: Available from Linux 6.7
  */
 ref SubmissionEntry prepWaitid(return ref SubmissionEntry entry,
     int idtype, uint id, siginfo_t* infop, int options, uint flags = 0) @trusted
@@ -2732,7 +2732,7 @@ ref SubmissionEntry prepFutexWaitv(return ref SubmissionEntry entry,
  * Prepares async `ftruncate(2)` operation (`IORING_OP_FTRUNCATE`). `len` is the desired file
  * length in bytes.
  *
- * Note: Available from Linux 6.7
+ * Note: Available from Linux 6.9
  */
 ref SubmissionEntry prepFtruncate(return ref SubmissionEntry entry, int fd, long len) @safe
 {
@@ -2748,7 +2748,7 @@ ref SubmissionEntry prepFtruncate(return ref SubmissionEntry entry, int fd, long
  *
  * `flags` accepts `IORING_FIXED_FD_NO_CLOEXEC` to skip setting `O_CLOEXEC` on the new fd.
  *
- * Note: Available from Linux 6.7
+ * Note: Available from Linux 6.8
  */
 ref SubmissionEntry prepFixedFdInstall(return ref SubmissionEntry entry,
     int fd, uint flags = 0) @safe
@@ -2947,7 +2947,7 @@ ref SubmissionEntry prepCmdSock(return ref SubmissionEntry entry, uint cmdOp, in
  * (`peer = 1`). The socket name is written to `*sockaddr_len` bytes of `*sockaddr`; on
  * completion `*sockaddr_len` is updated.
  *
- * Note: Available from Linux 6.7
+ * Note: Available from Linux 6.19
  */
 ref SubmissionEntry prepCmdGetsockname(return ref SubmissionEntry entry, int fd,
     sockaddr* sockaddr_, socklen_t* sockaddr_len, int peer) @trusted
