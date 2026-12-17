@@ -12,6 +12,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 - `SubmissionQueueRingOffsets.user_addr` and `CompletionQueueRingOffsets.user_addr`
   (Linux 6.5, `resv2` before): the addresses of the SQE array and of the rings memory used
   with `SetupFlags.NO_MMAP`. `setup()` still rejects `NO_MMAP`.
+- `AT_FDCWD` variants of the path helpers, as in liburing: `prepOpen`, `prepOpenDirect`,
+  `prepUnlink`, `prepRename`, `prepMkdir` and `prepSymlink`.
+- `prepSendmsgZcFixed` (Linux 6.15): zero-copy `sendmsg` from a registered buffer.
+- `Uring.registerEventFDAsync` (`IORING_REGISTER_EVENTFD_ASYNC`) and
+  `Uring.registerZcrxCtrl` (`IORING_REGISTER_ZCRX_CTRL`).
+- Ring-less static `Uring.registerQuery` (`IORING_REGISTER_QUERY`) and
+  `Uring.registerBpfFilterTask` (`IORING_REGISTER_BPF_FILTER` for the calling task).
 
 ### Fixed
 
