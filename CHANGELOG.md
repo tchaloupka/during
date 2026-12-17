@@ -5,7 +5,7 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/).
 
-## [Unreleased]
+## [0.7.0] - 2026-12-17
 
 Brings the uapi mirror up to Linux 7.3.
 
@@ -28,6 +28,20 @@ Brings the uapi mirror up to Linux 7.3.
 
 - Docs: `IORING_REGISTER_QUERY` is available from Linux 6.18 and the read/write attribute
   fields from 6.14.
+
+### Build
+
+- `scripts/uapi-drift.py` lists what the latest released kernel's `io_uring` uapi headers
+  and liburing's helpers define and `during` doesn't mirror (empty output = in sync).
+- CI: LDC 1.24 replaced by 1.41 (older LDC releases no longer start on the GitHub runner
+  image); a failing job doesn't cancel the rest of the matrix.
+
+### Tests
+
+- The `registerWaitReg` non-page-aligned test no longer depends on where a stack array
+  happens to land.
+
+[0.7.0]: https://github.com/tchaloupka/during/compare/v0.6.0...v0.7.0
 
 ## [0.6.0] - 2026-10-09
 
@@ -71,7 +85,6 @@ Brings the uapi mirror up to Linux 7.3.
   unnoticed.
 - betterC tests build with DMD 2.098 (no `_memset32` dependency).
 
-[Unreleased]: https://github.com/tchaloupka/during/compare/v0.6.0...HEAD
 [0.6.0]: https://github.com/tchaloupka/during/compare/v0.5.0...v0.6.0
 
 ## [0.5.0] - 2026-05-19

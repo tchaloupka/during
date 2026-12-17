@@ -18,7 +18,7 @@ Main features:
   * range interface to submit and receive operations
   * helper functions to prepare operations
   * chainable function calls
-* up to date with Linux 6.x / liburing 2.9 — full opcode and register-opcode parity
+* up to date with Linux 7.3 — full opcode and register-opcode parity
   (zero-copy networking, futex, socket lifecycle, vectored-fixed I/O, pipe, SQE128,
   bundles, wait registration, ring resize, buffer cloning, NAPI, BPF filter, …)
 
@@ -95,14 +95,14 @@ For more examples, see `tests` and `examples` subfolders or the documentation.
 Just add
 
 ```
-dependency "during" version="~>0.6.0"
+dependency "during" version="~>0.7.0"
 ```
 
 to your `dub.sdl` project file, or
 
 ```
 "dependencies": {
-    "during": "~>0.6.0"
+    "during": "~>0.7.0"
 }
 ```
 
