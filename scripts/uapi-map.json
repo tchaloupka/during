@@ -1,0 +1,66 @@
+{
+  "headers": ["io_uring.h", "io_uring/query.h", "io_uring/zcrx.h", "io_uring/bpf_filter.h"],
+  "headers_ignored": ["io_uring/mock_file.h"],
+  "enum_prefixes": [
+    ["IORING_OP_", "Operation", ""],
+    ["IOSQE_", "SubmissionEntryFlags", ""],
+    ["IORING_SETUP_", "SetupFlags", ""],
+    ["IORING_FEAT_", "SetupFeatures", ""],
+    ["IORING_ENTER_", "EnterFlags", ""],
+    ["IORING_REGISTER_", "RegisterOpCode", "REGISTER_"],
+    ["IORING_UNREGISTER_", "RegisterOpCode", "UNREGISTER_"],
+    ["IORING_CQE_F_", "CQEFlags", ""],
+    ["IORING_SQ_", "SubmissionQueueFlags", ""],
+    ["IORING_CQ_", "CQRingFlags", ""],
+    ["IORING_TIMEOUT_", "TimeoutFlags", ""],
+    ["IORING_LINK_TIMEOUT_", "TimeoutFlags", "LINK_TIMEOUT_"],
+    ["IORING_POLL_", "PollFlags", ""],
+    ["IORING_ASYNC_CANCEL_", "CancelFlags", "CANCEL_"],
+    ["IORING_FSYNC_", "FsyncFlags", ""],
+    ["IO_WQ_", "IOWQCategory", ""]
+  ],
+  "const_aliases": {
+    "IORING_REGISTER_ENABLE_RINGS": "RegisterOpCode.ENABLE_RINGS",
+    "IORING_ENTER_REGISTERED_RING": "EnterFlags.ENTER_REGISTERED_RING",
+    "IORING_CQE_F_32": "CQEFlags.F_32",
+    "IORING_CQE_F_TSTAMP_HW": "CQEFlags.F_TSTAMP_HW",
+    "IORING_TIMEOUT_ETIME_SUCCESS": "TimeoutFlags.TIMEOUT_ETIME_SUCCESS",
+    "IORING_CQE_BUFFER_SHIFT": "CQE_BUFFER_SHIFT",
+    "IORING_OFF_SQ_RING": "SUBMISSION_QUEUE_RING_OFFSET",
+    "IORING_OFF_CQ_RING": "COMPLETION_QUEUE_RING_OFFSET",
+    "IORING_OFF_SQES": "SUBMISSION_QUEUE_ENTRIES_OFFSET",
+    "IORING_OFF_PBUF_RING": "PROVIDED_BUFFER_RING_OFFSET",
+    "IORING_OFF_PBUF_SHIFT": "PROVIDED_BUFFER_RING_SHIFT",
+    "IORING_OFF_MMAP_MASK": "MMAP_MASK"
+  },
+  "const_ignored": ["^_", "^LINUX_", "^IOSQE_\\w+_BIT$", "_(LAST|MAX)$"],
+  "struct_aliases": {
+    "io_uring_sqe": "SubmissionEntry",
+    "io_uring_cqe": "CompletionEntry",
+    "io_uring_params": "SetupParameters",
+    "io_sqring_offsets": "SubmissionQueueRingOffsets",
+    "io_cqring_offsets": "CompletionQueueRingOffsets"
+  },
+  "field_aliases": {
+    "io_uring_sqe.poll32_events": "poll_events32"
+  },
+  "helper_aliases": {
+    "io_uring_register_iowq_aff": "registerIOWQAffinity",
+    "io_uring_unregister_iowq_aff": "unregisterIOWQAffinity",
+    "io_uring_register_iowq_max_workers": "registerIOWQMaxWorkers",
+    "io_uring_register_probe": "probe",
+    "io_uring_register_region": "registerMemRegion",
+    "io_uring_register_sync_msg": "sendMsgRingSync",
+    "io_uring_register_eventfd": "registerEventFD",
+    "io_uring_unregister_eventfd": "unregisterEventFD",
+    "io_uring_register_buffers_tags": "registerRsrc",
+    "io_uring_register_buffers_sparse": "registerRsrc",
+    "io_uring_register_buffers_update_tag": "registerRsrcUpdate",
+    "io_uring_register_files_tags": "registerRsrc",
+    "io_uring_register_files_sparse": "registerRsrc",
+    "io_uring_register_files_update_tag": "registerRsrcUpdate",
+    "io_uring_prep_cancel64": "prepCancel",
+    "io_uring_prep_sendto": "prepSendSetAddr"
+  },
+  "helper_ignored": ["^io_uring_register$"]
+}
