@@ -37,12 +37,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   `io_uring_getevents_arg` and `io_uring_reg_wait`).
 - `io_uring_enter` with a `null` `io_uring_getevents_arg` set `IORING_ENTER_EXT_ARG` and
   failed with `-EFAULT`; it is a wait without arguments now.
-- "From Linux" notes checked against the uapi headers of the release tags:
-  `REGISTER_ZCRX_IFQ` / `registerIfq` (6.15, not 6.11), `REGISTER_ZCRX_CTRL` (6.19, not 6.16),
-  `REGISTER_BPF_FILTER` / `registerBpfFilter` with `io_uring_bpf` and `io_uring_bpf_filter`
-  (7.0, not 6.16), `RECV_ZC`, `EPOLL_WAIT`, `READV_FIXED`, `WRITEV_FIXED` and their helpers
-  (6.15, not 6.13), `PIPE` (6.16, not 6.14), `NOP128` / `URING_CMD128` (6.19, not 6.16),
-  `IORING_FEAT_NO_IOWAIT` / `IORING_ENTER_NO_IOWAIT` (6.15, not 6.16).
+- "From Linux" notes of about 70 definitions and helpers (mostly those added in 0.6.0 for
+  Linux 6.0 and newer) corrected to the first release whose uapi headers have the symbol;
+  each was checked in the headers of the neighbouring release tags. Comments only.
 - `prepOpenatDirect`, `prepOpenat2Direct` and `prepAcceptDirect` with
   `IORING_FILE_INDEX_ALLOC`: the index overflowed to 0, so the request silently became a
   non-direct one returning a regular file descriptor.
