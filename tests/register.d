@@ -166,6 +166,69 @@ unittest
     assert(ret == 0);
 }
 
+@("eventfd async")
+unittest
+{
+    if (!checkKernelVersion(5, 6)) return;
+
+    Uring io;
+    auto res = io.setup(4);
+    assert(res >= 0, "Error initializing IO");
+
+    auto evt = eventfd(0, EFD_NONBLOCK);
+    assert(evt != -1, "eventfd()");
+    scope (exit) close(evt);
+
+    auto ret = io.registerEventFDAsync(evt);
+    assert(ret == 0);
+    ret = io.unregisterEventFD();
+    assert(ret == 0);
+}
+
+@("query opcodes")
+unittest
+{
+    if (!checkKernelVersion(6, 18)) return;
+
+    io_uring_query_opcode op;
+    io_uring_query_hdr hdr;
+    hdr.query_data = cast(ulong)cast(void*)&op;
+    hdr.query_op = IO_URING_QUERY_OPCODES;
+    hdr.size = op.sizeof;
+
+    auto ret = Uring.registerQuery(hdr);
+    assert(ret == 0);
+    assert(hdr.result == 0);
+    assert(op.nr_request_opcodes > 0);
+}
+
+@("zcrx ctrl without ifq")
+unittest
+{
+    Uring io;
+    auto res = io.setup(4);
+    assert(res >= 0, "Error initializing IO");
+
+    // no zcrx ifq is registered, so there is nothing to control (-ENXIO on current kernels,
+    // -EINVAL on kernels without the opcode)
+    zcrx_ctrl ctrl;
+    ctrl.op = ZCRX_CTRL_FLUSH_RQ;
+    auto ret = io.registerZcrxCtrl(ctrl);
+    assert(ret < 0);
+}
+
+@("bpf filter task rejects invalid payload")
+unittest
+{
+    // Must not install a working filter: it would stay on the test process for the rest of
+    // the run. A zeroed payload has cmd_type 0 (not IO_URING_BPF_CMD_FILTER) and filter_len 0,
+    // both rejected with -EINVAL; without no_new_privs or CAP_SYS_ADMIN the kernel refuses with
+    // -EACCES first, and kernels without the opcode return -EINVAL.
+    io_uring_bpf bpf;
+    auto ret = Uring.registerBpfFilterTask(bpf);
+    assert(ret < 0);
+}
+
 @("probe")
 @safe unittest
 {

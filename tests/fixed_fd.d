@@ -122,3 +122,103 @@ unittest
     ubyte[8] expected = [10,20,30,40,50,60,70,80];
     assert(readBuf[] == expected[]);
 }
+
+// AT_FDCWD variants of the path helpers: a mkdir / open / symlink / rename / unlink round trip
+// in a fresh directory, plus opening a file straight into the fixed file table.
+@("path helpers relative to cwd")
+unittest
+{
+    if (!checkKernelVersion(5, 15)) return;
+
+    import core.stdc.stdio : snprintf;
+    import core.stdc.string : strcmp;
+    import core.sys.posix.stdlib : mkdtemp;
+    import core.sys.posix.sys.stat : lstat, S_IFDIR, S_IFLNK, S_IFMT, S_IFREG;
+    import core.sys.posix.unistd : access, F_OK, readlink, rmdir;
+
+    enum AT_REMOVEDIR = 0x200; // not in older druntime's Linux core.sys.posix.fcntl
+
+    Uring io;
+    auto res = io.setup();
+    assert(res >= 0, "Error initializing IO");
+
+    int submitOne()
+    {
+        auto sret = io.submit(1);
+        assert(sret == 1);
+        io.wait(1);
+        auto r = io.front.res;
+        io.popFront();
+        return r;
+    }
+
+    char[24] dir = "/tmp/during_path_XXXXXX\0";
+    assert(mkdtemp(&dir[0]) !is null, "mkdtemp");
+    char[64] sub, file, moved, link;
+    snprintf(&sub[0], sub.length, "%s/d", &dir[0]);
+    snprintf(&file[0], file.length, "%s/f", &dir[0]);
+    snprintf(&moved[0], moved.length, "%s/d/g", &dir[0]);
+    snprintf(&link[0], link.length, "%s/l", &dir[0]);
+    scope (exit)
+    {
+        // only matters after a failed assert, the test removes all of these itself
+        unlink(&link[0]); unlink(&moved[0]); unlink(&file[0]);
+        rmdir(&sub[0]); rmdir(&dir[0]);
+    }
+
+    stat_t st;
+
+    // mkdir
+    io.next().prepMkdir(&sub[0], 0x1ed); // 0755
+    assert(submitOne() == 0, "MKDIRAT failed");
+    assert(lstat(&sub[0], &st) == 0 && (st.st_mode & S_IFMT) == S_IFDIR);
+
+    // open + close
+    io.next().prepOpen(&file[0], O_CREAT | O_WRONLY, 0x1a4); // 0644
+    auto fd = submitOne();
+    assert(fd >= 0, "OPENAT failed");
+    close(fd);
+    assert(lstat(&file[0], &st) == 0 && (st.st_mode & S_IFMT) == S_IFREG);
+
+    // open directly into slot 0 of the fixed file table, then close the slot
+    int[1] sparse = void;
+    foreach (ref f; sparse) f = -1; // not `= -1`: dmd 2.098 -betterC needs _memset32 for that
+    assert(io.registerFiles(sparse[]) == 0, "registerFiles");
+    {
+        auto e = &io.next();
+        prepOpenDirect(*e, &file[0], O_RDONLY, 0, 0);
+        assert(e.opcode == Operation.OPENAT);
+        assert(e.fd == AT_FDCWD);
+        assert(e.file_index == 1);
+    }
+    assert(submitOne() == 0, "OPENAT direct failed");
+    io.next().prepCloseDirect(0, 0);
+    assert(submitOne() == 0, "CLOSE direct failed");
+    assert(io.unregisterFiles() == 0);
+
+    // symlink
+    io.next().prepSymlink(&file[0], &link[0]);
+    assert(submitOne() == 0, "SYMLINKAT failed");
+    assert(lstat(&link[0], &st) == 0 && (st.st_mode & S_IFMT) == S_IFLNK);
+    char[64] target;
+    auto tl = readlink(&link[0], &target[0], target.length - 1);
+    assert(tl > 0);
+    target[tl] = 0;
+    assert(strcmp(&target[0], &file[0]) == 0, "wrong symlink target");
+
+    // rename
+    io.next().prepRename(&file[0], &moved[0]);
+    assert(submitOne() == 0, "RENAMEAT failed");
+    assert(access(&file[0], F_OK) != 0);
+    assert(access(&moved[0], F_OK) == 0);
+
+    // unlink everything
+    io.next().prepUnlink(&link[0], 0);
+    assert(submitOne() == 0, "UNLINKAT(link) failed");
+    io.next().prepUnlink(&moved[0], 0);
+    assert(submitOne() == 0, "UNLINKAT(file) failed");
+    io.next().prepUnlink(&sub[0], AT_REMOVEDIR);
+    assert(submitOne() == 0, "UNLINKAT(dir) failed");
+
+    assert(rmdir(&dir[0]) == 0, "temp dir should be empty now");
+}

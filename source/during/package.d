@@ -739,6 +739,25 @@ struct Uring
     }
 
     /**
+     * Same as `registerEventFD`, but the event file descriptor is only notified about
+     * completions that happen asynchronously (IRQ or io-wq worker), not about requests completed
+     * inline during submission. Mirrors liburing's `io_uring_register_eventfd_async`.
+     *
+     * Params: eventFD = event filedescriptor to be notified about change
+     *
+     * Returns: On success, returns 0. On error, `-errno` is returned.
+     *
+     * Note: Available from Linux 5.6
+     */
+    int registerEventFDAsync(int eventFD) @trusted
+    in (payload !is null, "Uring hasn't been initialized yet")
+    {
+        immutable r = io_uring_register(payload.fd, RegisterOpCode.REGISTER_EVENTFD_ASYNC, &eventFD, 1);
+        if (_expect(r < 0, false)) return -errno;
+        return 0;
+    }
+
+    /**
      * Unregister previously registered notification event file descriptor.
      *
      * Returns: On success, returns 0. On error, `-errno` is returned.
@@ -1310,6 +1329,40 @@ struct Uring
     }
 
     /**
+     * Auxiliary control operation on a zerocopy receive interface queue registered with
+     * `registerIfq`; `ctrl.zcrx_id` selects the queue and `ctrl.op` the subcommand
+     * (`ZCRX_CTRL_*`). Mirrors liburing's `io_uring_register_zcrx_ctrl`.
+     *
+     * Returns: On success, returns 0. On error, `-errno` is returned.
+     *
+     * Note: Available from Linux 6.16
+     */
+    int registerZcrxCtrl(scope ref zcrx_ctrl ctrl) @trusted
+    in (payload !is null, "Uring hasn't been initialized yet")
+    {
+        immutable r = io_uring_register(payload.fd, RegisterOpCode.REGISTER_ZCRX_CTRL, &ctrl, 0);
+        if (_expect(r < 0, false)) return -errno;
+        return 0;
+    }
+
+    /**
+     * `IORING_REGISTER_QUERY` — query various aspects of io_uring (supported opcodes, flags, ...).
+     * `query` is the first `io_uring_query_hdr` of a chain (`next_entry`); the kernel stores the
+     * outcome of each query in its `result`. Mirrors liburing's `io_uring_register_query`.
+     *
+     * Returns: On success, returns 0. On error, `-errno` is returned.
+     *
+     * Note: This is a thin wrapper around `io_uring_register(-1, REGISTER_QUERY, &query, 0)`
+     * and does NOT require an initialized `Uring`. Available from Linux 6.18.
+     */
+    static int registerQuery(scope ref io_uring_query_hdr query) @trusted
+    {
+        immutable r = io_uring_register(-1, RegisterOpCode.REGISTER_QUERY, &query, 0);
+        if (_expect(r < 0, false)) return -errno;
+        return 0;
+    }
+
+    /**
      * Install a classic-BPF filter rule that the kernel evaluates before accepting matching
      * SQEs. `bpf.filter.filter_ptr` points at `sock_filter` instructions.
      *
@@ -1319,6 +1372,23 @@ struct Uring
     in (payload !is null, "Uring hasn't been initialized yet")
     {
         immutable r = io_uring_register(payload.fd, RegisterOpCode.REGISTER_BPF_FILTER, &bpf, 1);
+        if (_expect(r < 0, false)) return -errno;
+        return 0;
+    }
+
+    /**
+     * Same as `registerBpfFilter`, but installs the filter for the calling task instead of a
+     * ring: it applies to rings the task creates later (and is inherited by them). Mirrors
+     * liburing's `io_uring_register_bpf_filter_task`.
+     *
+     * Returns: On success, returns 0. On error, `-errno` is returned.
+     *
+     * Note: This is a thin wrapper around `io_uring_register(-1, REGISTER_BPF_FILTER, &bpf, 1)`
+     * and does NOT require an initialized `Uring`. Available from Linux 6.16.
+     */
+    static int registerBpfFilterTask(scope ref io_uring_bpf bpf) @trusted
+    {
+        immutable r = io_uring_register(-1, RegisterOpCode.REGISTER_BPF_FILTER, &bpf, 1);
         if (_expect(r < 0, false)) return -errno;
         return 0;
     }
@@ -1933,6 +2003,17 @@ ref SubmissionEntry prepOpenat(return ref SubmissionEntry entry, int fd, const(c
 }
 
 /**
+ * Same as `prepOpenat`, but relative to the current working directory (`AT_FDCWD`).
+ * Mirrors liburing's `io_uring_prep_open`.
+ *
+ * Note: Available from Linux 5.6
+ */
+ref SubmissionEntry prepOpen(return ref SubmissionEntry entry, const(char)* path, int flags, uint mode)
+{
+    return prepOpenat(entry, AT_FDCWD, path, flags, mode);
+}
+
+/**
  * Same as `prepOpenat`, but fd is put directly into fixed file table on `fileIndex`.
  * Note: available from Linux 5.15
  */
@@ -1942,6 +2023,17 @@ ref SubmissionEntry prepOpenatDirect(return ref SubmissionEntry entry, int fd, c
     entry.open_flags = flags;
     entry.file_index = fileIndex+1;
     return entry;
+}
+
+/**
+ * Same as `prepOpenatDirect`, but relative to the current working directory (`AT_FDCWD`).
+ * Mirrors liburing's `io_uring_prep_open_direct`.
+ *
+ * Note: available from Linux 5.15
+ */
+ref SubmissionEntry prepOpenDirect(return ref SubmissionEntry entry, const(char)* path, int flags, uint mode, uint fileIndex)
+{
+    return prepOpenatDirect(entry, AT_FDCWD, path, flags, mode, fileIndex);
 }
 
 /**
@@ -2247,6 +2339,17 @@ ref SubmissionEntry prepRenameat(return ref SubmissionEntry entry,
 }
 
 /**
+ * Same as `prepRenameat`, but both paths are relative to the current working directory
+ * (`AT_FDCWD`) and no flags are used. Mirrors liburing's `io_uring_prep_rename`.
+ *
+ * Note: Available from Linux 5.11
+ */
+ref SubmissionEntry prepRename(return ref SubmissionEntry entry, const(char)* oldpath, const(char)* newpath)
+{
+    return prepRenameat(entry, AT_FDCWD, oldpath, AT_FDCWD, newpath, 0);
+}
+
+/**
  * Note: Available from Linux 5.11
  */
 ref SubmissionEntry prepUnlinkat(return ref SubmissionEntry entry, int dirfd, const(char)* path, int flags)
@@ -2254,6 +2357,17 @@ ref SubmissionEntry prepUnlinkat(return ref SubmissionEntry entry, int dirfd, co
     entry.prepRW(Operation.UNLINKAT, dirfd, cast(void*)path, 0, 0);
     entry.unlink_flags = flags;
     return entry;
+}
+
+/**
+ * Same as `prepUnlinkat`, but relative to the current working directory (`AT_FDCWD`).
+ * Mirrors liburing's `io_uring_prep_unlink`.
+ *
+ * Note: Available from Linux 5.11
+ */
+ref SubmissionEntry prepUnlink(return ref SubmissionEntry entry, const(char)* path, int flags)
+{
+    return prepUnlinkat(entry, AT_FDCWD, path, flags);
 }
 
 /**
@@ -2266,12 +2380,34 @@ ref SubmissionEntry prepMkdirat(return ref SubmissionEntry entry, int dirfd, con
 }
 
 /**
+ * Same as `prepMkdirat`, but relative to the current working directory (`AT_FDCWD`).
+ * Mirrors liburing's `io_uring_prep_mkdir`.
+ *
+ * Note: Available from Linux 5.15
+ */
+ref SubmissionEntry prepMkdir(return ref SubmissionEntry entry, const(char)* path, mode_t mode)
+{
+    return prepMkdirat(entry, AT_FDCWD, path, mode);
+}
+
+/**
  * Note: Available from Linux 5.15
  */
 ref SubmissionEntry prepSymlinkat(return ref SubmissionEntry entry, const(char)* target, int newdirfd, const(char)* linkpath)
 {
     entry.prepRW(Operation.SYMLINKAT, newdirfd, cast(void*)target, 0, cast(ulong)cast(void*)linkpath);
     return entry;
+}
+
+/**
+ * Same as `prepSymlinkat`, but `linkpath` is relative to the current working directory
+ * (`AT_FDCWD`). Mirrors liburing's `io_uring_prep_symlink`.
+ *
+ * Note: Available from Linux 5.15
+ */
+ref SubmissionEntry prepSymlink(return ref SubmissionEntry entry, const(char)* target, const(char)* linkpath)
+{
+    return prepSymlinkat(entry, target, AT_FDCWD, linkpath);
 }
 
 /**
@@ -2462,6 +2598,22 @@ ref SubmissionEntry prepSendmsgZc(return ref SubmissionEntry entry, int fd, ref 
 {
     entry.prepSendMsg(fd, msg, flags);
     entry.opcode = Operation.SENDMSG_ZC;
+    return entry;
+}
+
+/**
+ * Prepares zero-copy `sendmsg` operation (`IORING_OP_SENDMSG_ZC`) using a registered buffer
+ * `bufIndex`; the `msg.msg_iov` entries must point into that buffer. Mirrors liburing's
+ * `io_uring_prep_sendmsg_zc_fixed`.
+ *
+ * Note: Available from Linux 6.15
+ */
+ref SubmissionEntry prepSendmsgZcFixed(return ref SubmissionEntry entry, int fd, ref msghdr msg,
+    MsgFlags flags, ushort bufIndex) @trusted
+{
+    entry.prepSendmsgZc(fd, msg, flags);
+    entry.ioprio = cast(ushort)(entry.ioprio | IORING_RECVSEND_FIXED_BUF);
+    entry.buf_index = bufIndex;
     return entry;
 }
 
