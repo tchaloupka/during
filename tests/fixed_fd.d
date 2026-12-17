@@ -5,6 +5,7 @@ import tests.base;
 
 import core.sys.linux.errno;
 import core.sys.linux.fcntl;
+import during.openat2 : OpenHow;
 import core.sys.posix.sys.stat : fstat, stat_t;
 import core.sys.posix.unistd : close, ftruncate, unlink, write;
 
@@ -121,4 +122,62 @@ unittest
     assert(rd == 8, "real fd from FIXED_FD_INSTALL should be readable");
     ubyte[8] expected = [10,20,30,40,50,60,70,80];
     assert(readBuf[] == expected[]);
+}
+
+// IORING_FILE_INDEX_ALLOC with the direct open helpers: the kernel picks a free slot of the
+// fixed file table and returns it. The helpers used to turn the value into "no fixed file"
+// (index + 1 overflowed to 0), which made it a plain open returning a real fd.
+@("direct open with IORING_FILE_INDEX_ALLOC")
+unittest
+{
+    if (!checkKernelVersion(5, 19)) return;
+
+    Uring io;
+    auto res = io.setup();
+    assert(res >= 0, "Error initializing IO");
+
+    int[2] sparse = void;
+    foreach (ref fd; sparse) fd = -1; // not `= -1`: dmd 2.098 -betterC needs _memset32 for that
+    auto rr = io.registerFiles(sparse[]);
+    assert(rr == 0, "registerFiles");
+    scope (exit) io.unregisterFiles();
+
+    auto fname = getTestFileName!"direct_alloc_test";
+    close(openFile(fname, O_CREAT | O_WRONLY));
+    scope (exit) unlink(&fname[0]);
+
+    int submitOne()
+    {
+        auto sret = io.submit(1);
+        assert(sret == 1);
+        io.wait(1);
+        auto r = io.front.res;
+        io.popFront();
+        return r;
+    }
+
+    // result must be a slot of the table that can be closed as a direct descriptor
+    void checkSlot(int slot)
+    {
+        if (slot > 1) close(slot); // a real fd: don't leak it before failing
+        assert(slot == 0 || slot == 1, "expected an allocated fixed file slot");
+        io.next().prepCloseDirect(0, slot);
+        assert(submitOne() == 0, "CLOSE direct of the allocated slot failed");
+    }
+
+    {
+        auto e = &io.next();
+        prepOpenatDirect(*e, AT_FDCWD, &fname[0], O_RDONLY, 0, IORING_FILE_INDEX_ALLOC);
+        assert(e.file_index == IORING_FILE_INDEX_ALLOC);
+    }
+    checkSlot(submitOne());
+
+    OpenHow how;
+    how.flags = O_RDONLY;
+    {
+        auto e = &io.next();
+        prepOpenat2Direct(*e, AT_FDCWD, &fname[0], how, IORING_FILE_INDEX_ALLOC);
+        assert(e.file_index == IORING_FILE_INDEX_ALLOC);
+    }
+    checkSlot(submitOne());
 }
