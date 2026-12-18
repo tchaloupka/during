@@ -27,6 +27,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 - `prepOpenatDirect`, `prepOpenat2Direct` and `prepAcceptDirect` with
   `IORING_FILE_INDEX_ALLOC`: the index overflowed to 0, so the request silently became a
   non-direct one returning a regular file descriptor.
+- A failed `setup` left a zeroed ring attached to the `Uring`: its destructor closed fd 0
+  and a second `setup` on the same `Uring` failed its assert. Nothing is attached after a
+  failure now and only a ring fd the call really got is closed.
 
 ## [0.7.0] - 2026-12-17
 
