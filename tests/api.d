@@ -293,7 +293,7 @@ unittest
 @("resizeRings grows and shrinks")
 unittest
 {
-    if (!checkKernelVersion(6, 12)) return;
+    if (!checkKernelVersion(6, 13)) return; // IORING_REGISTER_RESIZE_RINGS
 
     Uring io;
     auto rs = io.setup(8);
@@ -425,7 +425,7 @@ unittest
 @("sq_rewind submits fresh entries from slot zero")
 unittest
 {
-    if (!checkKernelVersion(6, 18)) return;
+    if (!checkKernelVersion(7, 0)) return; // IORING_SETUP_SQ_REWIND
 
     Uring io;
     auto res = io.setup(4, SetupFlags.NO_SQARRAY | SetupFlags.SQ_REWIND);

@@ -14,7 +14,7 @@ private enum CLOCK_BOOTTIME  = 7;
 @("registerClock accepts known clock ids")
 unittest
 {
-    if (!checkKernelVersion(6, 10)) return;
+    if (!checkKernelVersion(6, 12)) return; // IORING_REGISTER_CLOCK
 
     Uring io;
     auto res = io.setup();
@@ -125,7 +125,7 @@ unittest
     static assert(io_uring_bpf_filter.sizeof == 64);
     static assert(io_uring_bpf.sizeof == 72);
 
-    if (!checkKernelVersion(6, 16)) return;
+    if (!checkKernelVersion(7, 0)) return; // IORING_REGISTER_BPF_FILTER
 
     Uring io;
     auto res = io.setup();

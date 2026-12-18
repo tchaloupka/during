@@ -19,7 +19,7 @@ import core.sys.linux.errno;
 @("nop128 round-trip on SQE128 ring")
 unittest
 {
-    if (!checkKernelVersion(6, 16)) return;
+    if (!checkKernelVersion(6, 19)) return; // IORING_OP_NOP128
 
     SetupParameters params;
     params.flags = SetupFlags.SQE128;
@@ -52,7 +52,7 @@ unittest
 @("SQE128 cmd payload is addressable")
 unittest
 {
-    if (!checkKernelVersion(6, 16)) return;
+    if (!checkKernelVersion(6, 19)) return; // IORING_OP_NOP128
 
     SetupParameters params;
     params.flags = SetupFlags.SQE128;
@@ -87,7 +87,7 @@ unittest
 @("sqe_mixed supports 64-byte and 128-byte SQEs")
 unittest
 {
-    if (!checkKernelVersion(6, 18)) return;
+    if (!checkKernelVersion(6, 19)) return; // IORING_SETUP_SQE_MIXED
 
     SetupParameters params;
     params.flags = SetupFlags.SQE_MIXED;
@@ -135,7 +135,7 @@ unittest
 @("sqe_mixed pads a 128-byte SQE that would wrap the ring end")
 unittest
 {
-    if (!checkKernelVersion(6, 18)) return;
+    if (!checkKernelVersion(6, 19)) return; // IORING_SETUP_SQE_MIXED
 
     SetupParameters params;
     params.flags = SetupFlags.SQE_MIXED;

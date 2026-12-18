@@ -20,7 +20,7 @@ else
 @("pipe creates working read/write pair")
 unittest
 {
-    if (!checkKernelVersion(6, 14)) return;
+    if (!checkKernelVersion(6, 16)) return; // IORING_OP_PIPE
 
     Uring io;
     auto res = io.setup();

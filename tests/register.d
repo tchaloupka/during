@@ -313,7 +313,7 @@ unittest
 @("cloneBuffers shares registered buffer with destination ring")
 unittest
 {
-    if (!checkKernelVersion(6, 10)) return;
+    if (!checkKernelVersion(6, 12)) return; // IORING_REGISTER_CLONE_BUFFERS
 
     Uring src;
     auto rs = src.setup();

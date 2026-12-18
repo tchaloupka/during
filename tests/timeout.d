@@ -57,7 +57,7 @@ unittest
 @("timeout immediate_arg accepts inline nanoseconds")
 unittest
 {
-    if (!checkKernelVersion(6, 18)) return;
+    if (!checkKernelVersion(7, 1)) return; // IORING_TIMEOUT_IMMEDIATE_ARG
 
     Uring io;
     auto res = io.setup();
