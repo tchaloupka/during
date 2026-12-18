@@ -95,14 +95,14 @@ For more examples, see `tests` and `examples` subfolders or the documentation.
 Just add
 
 ```
-dependency "during" version="~>0.7.0"
+dependency "during" version="~>0.8.0"
 ```
 
 to your `dub.sdl` project file, or
 
 ```
 "dependencies": {
-    "during": "~>0.7.0"
+    "during": "~>0.8.0"
 }
 ```
 

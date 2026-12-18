@@ -1,5 +1,5 @@
 project('during', 'd',
-    version: '0.7.0'
+    version: '0.8.0'
 )
 
 during_build_versions = []

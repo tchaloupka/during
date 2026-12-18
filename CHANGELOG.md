@@ -5,7 +5,11 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/).
 
-## [Unreleased]
+## [0.8.0] - 2026-12-18
+
+Rings in memory provided by the caller (`NO_MMAP`), rings without an fd
+(`REGISTERED_FD_ONLY`) and the remaining liburing helpers. Includes the fixes released in
+0.7.1 and 0.7.2.
 
 ### Added
 
@@ -36,8 +40,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
-- Two tests assumed 4K pages and a kernel newer than 6.18; CI builds and tests on AArch64
-  too.
 - A ring registered with `registerRingFd` and never unregistered stayed alive after its last
   `Uring` copy was gone, and its index stayed taken (`-EBUSY` once the thread's 16 are used
   up): the destructor unregisters it now (best effort: not when registration restrictions
@@ -47,6 +49,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 - "From Linux" notes of about 70 definitions and helpers (mostly those added in 0.6.0 for
   Linux 6.0 and newer) corrected to the first release whose uapi headers have the symbol;
   each was checked in the headers of the neighbouring release tags. Comments only.
+
+### Build
+
+- CI builds and tests on AArch64 too; two tests assumed 4K pages and a kernel newer than
+  6.18.
 
 ## [0.7.2] - 2026-12-18
 
@@ -123,7 +130,7 @@ Brings the uapi mirror up to Linux 7.3.
 - The `registerWaitReg` non-page-aligned test no longer depends on where a stack array
   happens to land.
 
-[Unreleased]: https://github.com/tchaloupka/during/compare/v0.7.2...HEAD
+[0.8.0]: https://github.com/tchaloupka/during/compare/v0.7.2...v0.8.0
 [0.7.2]: https://github.com/tchaloupka/during/compare/v0.7.1...v0.7.2
 [0.7.1]: https://github.com/tchaloupka/during/compare/v0.7.0...v0.7.1
 [0.7.0]: https://github.com/tchaloupka/during/compare/v0.6.0...v0.7.0
