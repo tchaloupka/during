@@ -231,8 +231,6 @@ unittest
     assert(call2(mem[0 .. pageSize], mem[0 .. pageSize]) == -EINVAL, "overlapping regions");
     assert(call2(mem[0 .. pageSize - 1], mem[pageSize .. $]) == -ENOMEM, "short SQE region");
     assert(call2(mem[0 .. pageSize], mem[pageSize + 64 .. $]) == -EINVAL, "unaligned rings");
-    params.flags = SetupFlags.REGISTERED_FD_ONLY;
-    assert(call(4, mem) == -EINVAL, "REGISTERED_FD_ONLY");
     params.flags = SetupFlags.CQSIZE; // without cq_entries
     assert(call(4, mem) == -EINVAL, "CQSIZE without cq_entries");
     assert(allFF(mem), "memory written by a rejected call");
@@ -316,7 +314,7 @@ unittest
 unittest
 {
     assert(ringMemSize(0) == 0);
-    assert(ringMemSize(4, SetupFlags.REGISTERED_FD_ONLY) == 0);
+    assert(ringMemSize(4, SetupFlags.REGISTERED_FD_ONLY) == ringMemSize(4));
     assert(ringMemSize(4, SetupFlags.CQSIZE) == 0, "CQSIZE needs cq_entries");
     assert(ringMemSize(40_000) == 0);
     assert(ringMemSize(40_000, SetupFlags.CLAMP) == ringMemSize(32_768));

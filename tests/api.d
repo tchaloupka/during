@@ -411,7 +411,7 @@ unittest
 @("setup rejects NO_MMAP and REGISTERED_FD_ONLY")
 unittest
 {
-    // rings in caller memory only through setupMem; REGISTERED_FD_ONLY isn't supported
+    // rings in caller memory (needed by REGISTERED_FD_ONLY) only through setupMem
     SetupParameters params;
     params.flags = SetupFlags.NO_MMAP;
     Uring io;

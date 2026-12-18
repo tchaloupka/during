@@ -14,6 +14,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   rings can follow) or in separate regions for the SQEs and the rings, and `ringMemSize`,
   the bytes needed for given entries and setup parameters. The memory is never unmapped
   by `during`; `resizeRings` returns `-EINVAL` for such rings.
+- `setupMem` and `ringMemSize` take `SetupFlags.REGISTERED_FD_ONLY`
+  (`IORING_SETUP_REGISTERED_FD_ONLY`, Linux 6.5): a ring without an fd, only an index in the
+  calling thread's table of registered rings, used by every enter and register call. Such a
+  ring is bound to that thread (`-EBADF` on others, unusable in forked children) and released
+  with its last copy on that thread (best effort: not under registration restrictions that
+  forbid it, nor when the last copy is destroyed elsewhere; then it lives until that thread
+  exits), `fd()` returns -1, `registerRingFd` returns `-EEXIST`, `unregisterRingFd` `-EINVAL`,
+  and `cloneBuffers` passes it as a source by its index (`IORING_REGISTER_SRC_REGISTERED`).
+  `setup` still rejects the flag.
 - `SubmissionQueueRingOffsets.user_addr` and `CompletionQueueRingOffsets.user_addr`
   (Linux 6.5, `resv2` before): the addresses of the SQE array and of the rings memory used
   with `SetupFlags.NO_MMAP`. `setup()` rejects `NO_MMAP`, `setupMem` sets them.

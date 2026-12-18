@@ -7,6 +7,7 @@ import core.stdc.stdio;
 import core.sys.linux.errno;
 import core.sys.posix.pthread;
 import core.sys.posix.signal : kill, SIGKILL;
+import core.sys.posix.sys.mman;
 import core.sys.posix.sys.wait : waitpid, WNOHANG;
 import core.sys.posix.time : nanosleep, timespec;
 import core.sys.posix.unistd : fork, _exit, pid_t;
@@ -267,4 +268,64 @@ unittest
     RingFdThreads t;
     joinRingFdThread(&run, &t);
     checkRingFdThreads(t);
+}
+
+@("REGISTERED_FD_ONLY: a forked child can't use the inherited ring")
+unittest
+{
+    if (!checkKernelVersion(6, 5)) return;
+
+    static struct Fork
+    {
+        RingFdThreads t;
+        void[] mem;     // memory for two rings: the inherited one and the child's own
+    }
+
+    static int setupRegOnly(ref Uring io, void[] mem)
+    {
+        SetupParameters params;
+        params.flags = SetupFlags.REGISTERED_FD_ONLY;
+        return io.setupMem(4, params, mem);
+    }
+
+    // in the child: its own ring at the inherited ring's index (0), which must stay untouched
+    static int child(ref Uring inherited, void[] mem)
+    {
+        Uring own;
+        if (setupRegOnly(own, mem) < 0) return 2;
+        inherited.putWith!((ref SubmissionEntry e) => e.prepNop());
+        if (inherited.submit() != -EBADF) return 3;
+        int[1] fds = [-1];
+        if (inherited.registerFiles(fds[]) != -EBADF) return 4;
+        if (!own.empty) return 5;
+        if (ringFdNop(own, 8) != 1) return 6;
+        return 0;
+    }
+
+    static extern(C) void* run(void* arg)
+    {
+        auto f = cast(Fork*)arg;
+        immutable half = f.mem.length / 2;
+        auto r = setupRegOnly(f.t.ring, f.mem[0 .. half]);
+        if (r < 0 && failed(&f.t, r)) return null;
+
+        immutable pid = fork();
+        if (pid < 0 && failed(&f.t, -1)) return null;
+        if (pid == 0) _exit(child(f.t.ring, f.mem[half .. $]));
+        r = waitChild(pid);
+        if (r != 0 && failed(&f.t, r)) return null;
+        destroy(f.t.ring);
+        return null;
+    }
+
+    Fork f;
+    immutable size = 2 * ringMemSize(4, SetupFlags.REGISTERED_FD_ONLY);
+    auto p = mmap(null, size, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANON, -1, 0);
+    assert(p != MAP_FAILED, "mmap failed");
+    scope (exit) munmap(p, size);
+    f.mem = p[0 .. size];
+    pthread_t tid;
+    assert(pthread_create(&tid, null, &run, &f) == 0, "pthread_create()");
+    assert(pthread_join(tid, null) == 0, "pthread_join()");
+    checkRingFdThreads(f.t);
 }

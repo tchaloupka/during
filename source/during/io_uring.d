@@ -1265,9 +1265,12 @@ enum SetupFlags : uint
     /**
      * `IORING_SETUP_REGISTERED_FD_ONLY` (from Linux 6.5)
      *
-     * The ring fd is only ever accessed via the registered-ring-fd path, never as a real fd.
-     * Allows `io_uring_setup` to skip allocating a real fd at all (it's only put in the
-     * registered-ring slot). Use only when you intend to immediately register the ring fd.
+     * The ring gets no fd, only an index in the calling thread's table of registered rings
+     * (as with `Uring.registerRingFd`), used with `ENTER_REGISTERED_RING` and
+     * `REGISTER_USE_REGISTERED_RING`. Needs `NO_MMAP`: set up with `setupMem` (`setup`
+     * rejects it), which documents what such a ring can't do. Bound to the thread that set it
+     * up (`-EBADF` on others, unusable in forked children) and released with its last copy on
+     * that thread (best effort, see `setupMem`).
      */
     REGISTERED_FD_ONLY = 1U << 15,
 
