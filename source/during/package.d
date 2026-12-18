@@ -624,10 +624,16 @@ struct Uring
         immutable r = io_uring_register(
                 payload.fd,
                 RegisterOpCode.REGISTER_BUFFERS,
-                cast(const(void)*)payload.regBuffers.ptr, 1
+                cast(const(void)*)payload.regBuffers.ptr, cast(uint)payload.regBuffers.length
             );
 
-        if (_expect(r < 0, false)) return -errno;
+        if (_expect(r < 0, false))
+        {
+            immutable err = -errno; // before free() can clobber it
+            free(cast(void*)payload.regBuffers.ptr); // nothing registered: allow another try
+            payload.regBuffers = null;
+            return err;
+        }
         return 0;
     }
 
