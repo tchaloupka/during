@@ -27,6 +27,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- A ring registered with `registerRingFd` and never unregistered stayed alive after its last
+  `Uring` copy was gone, and its index stayed taken (`-EBUSY` once the thread's 16 are used
+  up): the destructor unregisters it now (best effort: not when registration restrictions
+  forbid it). The index belongs to the thread that registered it: on other threads and in
+  forked children the ring is entered through its fd, `unregisterRingFd` returns `-EBADF`
+  and destroying the last copy leaves the index registered until that thread exits.
 - `registerClock` and `registerFileAllocRange` always failed with `-EINVAL`: they passed
   `nr_args = 1` where the kernel requires 0.
 - `registerIOWQAffinity` passed the number of `cpu_set_t` elements instead of the size of the
