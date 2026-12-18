@@ -452,6 +452,9 @@ struct Uring
      *     sig   = See io_uring_enter(2) man page
      *
      * Returns: Number of submitted entries on success, `-errno` on error
+     *
+     * Note: On `SQPOLL` rings it is the number of entries in the submission queue the kernel
+     *       thread hasn't taken over yet, so it can also count entries of an earlier submit.
      */
     int submit(S)(uint want, const S* args)
         if (is(S == sigset_t) || is(S == io_uring_getevents_arg))

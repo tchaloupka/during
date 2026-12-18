@@ -247,7 +247,8 @@ unittest
                 e.user_data = i;
             })(i)
         .submit();
-        assert(res == 1);
+        // not == 1: the kernel thread may not have released the previous entry from the SQ yet
+        assert(res >= 1);
 
         foreach (_; 0 .. 2000) // up to 2 s
         {
