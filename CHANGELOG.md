@@ -36,24 +36,33 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
-- The tests did not compile on AArch64 (`SYS_uname` had no number for it) and two of them
-  assumed 4K pages and a kernel newer than 6.18; CI builds and tests on AArch64 too.
-- `Probe.error` was always `-1` when the probe failed; it is the `-errno` of the call now.
+- Two tests assumed 4K pages and a kernel newer than 6.18; CI builds and tests on AArch64
+  too.
 - A ring registered with `registerRingFd` and never unregistered stayed alive after its last
   `Uring` copy was gone, and its index stayed taken (`-EBUSY` once the thread's 16 are used
   up): the destructor unregisters it now (best effort: not when registration restrictions
   forbid it). The index belongs to the thread that registered it: on other threads and in
   forked children the ring is entered through its fd, `unregisterRingFd` returns `-EBADF`
   and destroying the last copy leaves the index registered until that thread exits.
+- "From Linux" notes of about 70 definitions and helpers (mostly those added in 0.6.0 for
+  Linux 6.0 and newer) corrected to the first release whose uapi headers have the symbol;
+  each was checked in the headers of the neighbouring release tags. Comments only.
+
+## [0.7.2] - 2026-12-18
+
+### Fixed
+
+- A failed `setup` left a zeroed ring attached to the `Uring`: its destructor closed fd 0
+  and a second `setup` on the same `Uring` failed its assert. Nothing is attached after a
+  failure now and only a ring fd the call really got is closed.
 - `registerClock` and `registerFileAllocRange` always failed with `-EINVAL`: they passed
   `nr_args = 1` where the kernel requires 0.
 - `registerIOWQAffinity` passed the number of `cpu_set_t` elements instead of the size of the
   mask in bytes, so the kernel saw only CPUs 0 - 7.
 - `registerBuffers(ubyte[][])` registered only the first buffer (`nr_args = 1`), and a failed
   `registerBuffers` kept its bookkeeping, so the next call returned `-EBUSY`.
-- "From Linux" notes of about 70 definitions and helpers (mostly those added in 0.6.0 for
-  Linux 6.0 and newer) corrected to the first release whose uapi headers have the symbol;
-  each was checked in the headers of the neighbouring release tags. Comments only.
+- `Probe.error` was always `-1` when the probe failed; it is the `-errno` of the call now.
+- The tests did not compile on AArch64 (`SYS_uname` had no number for it).
 
 ## [0.7.1] - 2026-12-18
 
@@ -77,9 +86,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 - `prepOpenatDirect`, `prepOpenat2Direct` and `prepAcceptDirect` with
   `IORING_FILE_INDEX_ALLOC`: the index overflowed to 0, so the request silently became a
   non-direct one returning a regular file descriptor.
-- A failed `setup` left a zeroed ring attached to the `Uring`: its destructor closed fd 0
-  and a second `setup` on the same `Uring` failed its assert. Nothing is attached after a
-  failure now and only a ring fd the call really got is closed.
 
 ## [0.7.0] - 2026-12-17
 
@@ -117,7 +123,8 @@ Brings the uapi mirror up to Linux 7.3.
 - The `registerWaitReg` non-page-aligned test no longer depends on where a stack array
   happens to land.
 
-[Unreleased]: https://github.com/tchaloupka/during/compare/v0.7.1...HEAD
+[Unreleased]: https://github.com/tchaloupka/during/compare/v0.7.2...HEAD
+[0.7.2]: https://github.com/tchaloupka/during/compare/v0.7.1...v0.7.2
 [0.7.1]: https://github.com/tchaloupka/during/compare/v0.7.0...v0.7.1
 [0.7.0]: https://github.com/tchaloupka/during/compare/v0.6.0...v0.7.0
 
