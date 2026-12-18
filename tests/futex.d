@@ -4,6 +4,7 @@ import during;
 import tests.base;
 
 import core.sys.linux.errno;
+import core.sys.linux.fcntl : AT_FDCWD, O_RDONLY;
 import core.sys.posix.pthread;
 import core.sys.posix.unistd : close, pipe, usleep;
 
@@ -196,13 +197,17 @@ unittest
 
     int[8] sparse = void;
     foreach (ref fd; sparse) fd = -1; // not `= -1`: dmd 2.098 -betterC needs _memset32 for that
-    auto rr = io.registerFiles(sparse[]);
-    if (rr != 0) return;
+    assert(io.registerFiles(sparse[]) == 0, "registerFiles");
+    scope (exit) io.unregisterFiles();
 
-    auto fr = io.registerFileAllocRange(2, 4);
-    assert(fr == 0 || fr == -EINVAL, "registerFileAllocRange");
+    assert(io.registerFileAllocRange(2, 4) == 0, "registerFileAllocRange");
+    assert(io.registerFileAllocRange(6, 4) == -EINVAL, "range behind the table");
 
-    io.unregisterFiles();
+    // a slot picked by the kernel comes from the range
+    io.next().prepOpenatDirect(AT_FDCWD, "/dev/null", O_RDONLY, 0, IORING_FILE_INDEX_ALLOC);
+    assert(io.submit(1) == 1);
+    assert(io.front.res >= 2 && io.front.res < 6, "slot outside the alloc range");
+    io.popFront();
 }
 
 @("registerSyncCancel no-match")

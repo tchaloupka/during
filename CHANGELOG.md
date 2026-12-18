@@ -27,6 +27,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- `registerClock` and `registerFileAllocRange` always failed with `-EINVAL`: they passed
+  `nr_args = 1` where the kernel requires 0.
+- `registerIOWQAffinity` passed the number of `cpu_set_t` elements instead of the size of the
+  mask in bytes, so the kernel saw only CPUs 0 - 7.
 - "From Linux" notes of about 70 definitions and helpers (mostly those added in 0.6.0 for
   Linux 6.0 and newer) corrected to the first release whose uapi headers have the symbol;
   each was checked in the headers of the neighbouring release tags. Comments only.

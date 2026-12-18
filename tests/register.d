@@ -407,3 +407,25 @@ private:
 
 extern (C) int syscall(int sysno, ...) nothrow @nogc;
 enum SYS_io_uring_register = 427;
+
+private extern (C) int sched_getaffinity(int pid, size_t cpusetsize, void* mask) nothrow @nogc;
+
+// The mask size goes to the kernel in bytes (not checked here: seeing the difference needs the
+// affinity of an io-wq worker).
+@("registerIOWQAffinity / unregisterIOWQAffinity")
+unittest
+{
+    if (!checkKernelVersion(5, 14)) return; // IORING_REGISTER_IOWQ_AFF
+
+    import core.sys.linux.sched : cpu_set_t;
+
+    Uring io;
+    auto res = io.setup();
+    assert(res >= 0, "Error initializing IO");
+
+    cpu_set_t[1] allowed;
+    assert(sched_getaffinity(0, cpu_set_t.sizeof, &allowed[0]) == 0, "sched_getaffinity");
+    assert(io.registerIOWQAffinity(allowed[]) == 0, "registerIOWQAffinity");
+
+    assert(io.unregisterIOWQAffinity() == 0, "unregisterIOWQAffinity");
+}
