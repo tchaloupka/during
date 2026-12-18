@@ -61,6 +61,18 @@ unittest
 
         auto r = io.registerBuffers(mbuffer);
         assert(r == 0);
+
+        // every buffer is registered, not just the first one
+        auto zfd = open("/dev/zero", O_RDONLY);
+        assert(zfd >= 0, "open /dev/zero");
+        scope (exit) close(zfd);
+        mbuffer[3][0 .. 16] = 0xAA;
+        io.next().prepReadFixed(zfd, 0, mbuffer[3][0 .. 16], 3);
+        assert(io.submit(1) == 1);
+        assert(io.front.res == 16, "read into the fourth registered buffer");
+        io.popFront();
+        assert(mbuffer[3][0] == 0 && mbuffer[3][15] == 0);
+
         r = io.unregisterBuffers();
         assert(r == 0);
     }
