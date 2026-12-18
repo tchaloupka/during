@@ -56,7 +56,7 @@ unittest
 @("fixed_fd_install promotes direct fd to real fd")
 unittest
 {
-    if (!checkKernelVersion(6, 7)) return;
+    if (!checkKernelVersion(6, 8)) return; // IORING_OP_FIXED_FD_INSTALL
 
     Uring io;
     auto res = io.setup();

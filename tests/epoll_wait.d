@@ -12,7 +12,7 @@ import core.sys.posix.unistd : close, pipe, write;
 @("epoll_wait reports ready pipe")
 unittest
 {
-    if (!checkKernelVersion(6, 13)) return;
+    if (!checkKernelVersion(6, 15)) return; // IORING_OP_EPOLL_WAIT
 
     Uring io;
     auto res = io.setup();
