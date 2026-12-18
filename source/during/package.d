@@ -89,8 +89,8 @@ int setup(ref Uring uring, uint entries, ref const SetupParameters params) @safe
  * With `SetupFlags.REGISTERED_FD_ONLY` (`IORING_SETUP_REGISTERED_FD_ONLY`) the ring gets no fd,
  * only an index in the calling thread's table of registered rings (16 per thread, shared with
  * `Uring.registerRingFd`; `-EBUSY` when it is full). Such a ring is bound to that thread: on
- * other threads the calls that enter the kernel or register return `-EBADF` (`probe()` reports
- * its usual error, `wait` can still return 0 when the completions are already there, and
+ * other threads the calls that enter the kernel or register return `-EBADF` (`probe()` in its
+ * `error`; `wait` can still return 0 when the completions are already there, and
  * queued entries stay in the queue for the owner thread). Forked children can't use it.
  * `Uring.fd` is -1, so the ring can't be polled or be the target of `MSG_RING`;
  * `Uring.registerRingFd` returns `-EEXIST` and `Uring.unregisterRingFd` `-EINVAL`.
@@ -427,7 +427,7 @@ struct Uring
             RegisterOpCode.REGISTER_PROBE,
             cast(void*)&res.probe, res.ops.length
         ); }();
-        if (ret < 0) res.err = -1; // as it always was, not -errno
+        if (ret < 0) res.err = ret;
         return res;
     }
 

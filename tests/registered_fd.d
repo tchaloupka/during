@@ -368,7 +368,7 @@ unittest
         int[1] fds = [-1];
         r = t.ring.registerFiles(fds[]);
         if (r != -EBADF) return fail(t, r);
-        if (t.ring.probe()) return fail(t, 0);
+        if (t.ring.probe().error != -EBADF) return fail(t, 0);
         r = own.cloneBuffers(t.ring);
         if (r != -EBADF) return fail(t, r);
         r = t.ring.unregisterRingFd();
