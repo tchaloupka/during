@@ -63,10 +63,17 @@ int setup(ref Uring uring, uint entries, ref const SetupParameters params) @safe
     uring.payload = () @trusted { return cast(UringDesc*)calloc(1, UringDesc.sizeof); }();
     if (uring.payload is null) return -errno;
 
+    uring.payload.fd = -1; // nothing to close until io_uring_setup succeeds
+    uring.payload.enterFd = -1;
     uring.payload.params = params;
     uring.payload.refs = 1;
     auto r = io_uring_setup(entries, uring.payload.params);
-    if (r < 0) return -errno;
+    if (r < 0)
+    {
+        r = -errno; // before dispose() can clobber it
+        dispose(uring);
+        return r;
+    }
 
     uring.payload.fd = r;
     uring.payload.enterFd = r; // until/unless registerRingFd() swaps in a registered index
@@ -3077,7 +3084,7 @@ struct UringDesc
         if (sq.ring) munmap(sq.ring, sq.ringSize);
         if (sq.sqesPtr) munmap(sq.sqesPtr, sq.entries * sq.stride);
         if (cq.ring && cq.ring != sq.ring) munmap(cq.ring, cq.ringSize);
-        close(fd);
+        if (fd >= 0) close(fd);
     }
 
     private auto mapRings() @trusted
