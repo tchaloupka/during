@@ -269,7 +269,7 @@ unittest
     {
         if (i == 3) usleep(50_000); // let the thread go to sleep
         io.putWith!((ref SubmissionEntry e, ulong d) { e.prepNop(); e.user_data = d; })(i);
-        assert(io.submit() == 1);
+        assert(io.submit() >= 1); // the kernel thread may not have released the previous entry yet
         foreach (_; 0 .. 2000) // up to 2 s
         {
             if (!io.empty) break;

@@ -52,7 +52,9 @@ private int nop(ref Uring io, ulong data)
     io.putWith!((ref SubmissionEntry e, ulong d) { e.prepNop(); e.user_data = d; })(data);
     Timeout tm;
     immutable r = io.submit(1, tm.ptr);
-    if (r != 1) return r;
+    // SQPOLL: the count can include the previous entry, completed already but not yet
+    // released from the SQ by the kernel thread
+    if (r < 1 || (r > 1 && !(io.params.flags & SetupFlags.SQPOLL))) return r;
     if (io.empty || io.front.user_data != data || io.front.res != 0) return -1000;
     io.popFront();
     return 1;
