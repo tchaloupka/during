@@ -86,10 +86,24 @@ int setup(ref Uring uring, uint entries, ref const SetupParameters params) @safe
  * count the pages against `RLIMIT_MEMLOCK` (unless `CAP_IPC_LOCK`).
  * `Uring.resizeRings` isn't supported on these rings.
  *
+ * With `SetupFlags.REGISTERED_FD_ONLY` (`IORING_SETUP_REGISTERED_FD_ONLY`) the ring gets no fd,
+ * only an index in the calling thread's table of registered rings (16 per thread, shared with
+ * `Uring.registerRingFd`; `-EBUSY` when it is full). Such a ring is bound to that thread: on
+ * other threads the calls that enter the kernel or register return `-EBADF` (`probe()` reports
+ * its usual error, `wait` can still return 0 when the completions are already there, and
+ * queued entries stay in the queue for the owner thread). Forked children can't use it.
+ * `Uring.fd` is -1, so the ring can't be polled or be the target of `MSG_RING`;
+ * `Uring.registerRingFd` returns `-EEXIST` and `Uring.unregisterRingFd` `-EINVAL`.
+ * The ring and its index are released when the last copy of `uring` is destroyed on the thread
+ * that set it up. That is best effort: when registration restrictions forbid
+ * `IORING_UNREGISTER_RING_FDS`, or the last copy is destroyed on another thread, the ring (with
+ * `SQPOLL` also its thread) lives until the owner thread exits, and `mem` must not be reused or
+ * freed before that.
+ *
  * Params:
  *     uring = `Uring` structure to be initialized (must not be already initialized)
  *     entries = Number of entries to initialize uring with
- *     params = `SetupParameters` to use to initialize uring (`REGISTERED_FD_ONLY` is refused)
+ *     params = `SetupParameters` to use to initialize uring
  *     mem = memory for the SQEs and the rings
  *
  * Returns: On success the number of bytes of `mem` used (more rings can follow behind them),
@@ -100,7 +114,7 @@ int setup(ref Uring uring, uint entries, ref const SetupParameters params) @safe
  *
  * C API: `io_uring_queue_init_mem` (liburing)
  *
- * Note: Available from Linux 6.5
+ * Note: Available from Linux 6.5 (also `REGISTERED_FD_ONLY`)
  */
 int setupMem(ref Uring uring, uint entries, ref const SetupParameters params, void[] mem) @system
 {
@@ -206,8 +220,19 @@ private int setupRing(ref Uring uring, uint entries, ref const SetupParameters p
         return r;
     }
 
-    uring.payload.fd = r;
-    uring.payload.enterFd = r; // until/unless registerRingFd() swaps in a registered index
+    if (params.flags & SetupFlags.REGISTERED_FD_ONLY)
+    {
+        // r is an index in this thread's table, no fd: set before anything can fail, so that
+        // dispose() unregisters it (and so destroys the ring)
+        uring.payload.enterFd = r;
+        uring.payload.regRing = true;
+        uring.payload.setOwner();
+    }
+    else
+    {
+        uring.payload.fd = r;
+        uring.payload.enterFd = r; // until/unless registerRingFd() swaps in a registered index
+    }
 
     // the layout the kernel uses must fit the caller's memory before anything touches it
     if (rings.ptr !is null && !ringMemFits(uring.payload.params, sqes, rings))
@@ -398,16 +423,16 @@ struct Uring
     in (payload !is null, "Uring hasn't been initialized yet")
     {
         Probe res;
-        immutable ret = () @trusted { return io_uring_register(
-            payload.fd,
+        immutable ret = () @trusted { return payload.doRegister(
             RegisterOpCode.REGISTER_PROBE,
             cast(void*)&res.probe, res.ops.length
         ); }();
-        if (ret < 0) res.err = ret;
+        if (ret < 0) res.err = -1; // as it always was, not -errno
         return res;
     }
 
-    /// Native io_uring file descriptor
+    /// Native io_uring file descriptor, -1 for a ring set up with `SetupFlags.REGISTERED_FD_ONLY`
+    /// (it has none)
     int fd() const @safe pure
     in (payload !is null, "Uring hasn't been initialized yet")
     {
@@ -611,6 +636,7 @@ struct Uring
         {
             EnterFlags flags;
             immutable ringFd = payload.enterTarget(flags);
+            if (_expect(ringFd < 0, false)) return ringFd; // nothing published to the kernel
             payload.sq.flushTail(); // advance queue index
 
             if (payload.params.flags & SetupFlags.SQPOLL)
@@ -662,6 +688,7 @@ struct Uring
         if (payload.cq.length >= want) return 0; // we don't need to syscall
         EnterFlags flags = EnterFlags.GETEVENTS;
         immutable ringFd = payload.enterTarget(flags);
+        if (_expect(ringFd < 0, false)) return ringFd;
         immutable r = io_uring_enter(ringFd, 0, want, flags, args);
         if (_expect(r < 0, false)) return -errno;
         return 0;
@@ -688,6 +715,7 @@ struct Uring
         {
             EnterFlags flags = EnterFlags.GETEVENTS;
             immutable ringFd = payload.enterTarget(flags);
+            if (_expect(ringFd < 0, false)) return ringFd; // nothing published to the kernel
             payload.sq.flushTail(); // advance queue index
 
             if (payload.params.flags & SetupFlags.SQPOLL)
@@ -756,18 +784,16 @@ struct Uring
             }
         }
 
-        immutable r = io_uring_register(
-                payload.fd,
+        immutable r = payload.doRegister(
                 RegisterOpCode.REGISTER_BUFFERS,
                 cast(const(void)*)payload.regBuffers.ptr, cast(uint)payload.regBuffers.length
             );
 
         if (_expect(r < 0, false))
         {
-            immutable err = -errno; // before free() can clobber it
             free(cast(void*)payload.regBuffers.ptr); // nothing registered: allow another try
             payload.regBuffers = null;
-            return err;
+            return r;
         }
         return 0;
     }
@@ -782,14 +808,15 @@ struct Uring
     int unregisterBuffers() @trusted
     in (payload !is null, "Uring hasn't been initialized yet")
     {
+        if (payload.fd < 0 && !payload.onOwnerThread()) return -EBADF; // keep them for the owner
         if (payload.regBuffers is null)
             return -ENXIO; // no buffers were registered
 
         free(cast(void*)&payload.regBuffers[0]);
         payload.regBuffers = null;
 
-        immutable r = io_uring_register(payload.fd, RegisterOpCode.UNREGISTER_BUFFERS, null, 0);
-        if (_expect(r < 0, false)) return -errno;
+        immutable r = payload.doRegister(RegisterOpCode.UNREGISTER_BUFFERS, null, 0);
+        if (_expect(r < 0, false)) return r;
         return 0;
     }
 
@@ -814,8 +841,8 @@ struct Uring
     in (fds.length < uint.max, "Too many file descriptors")
     {
         // arg contains a pointer to an array of nr_args file descriptors (signed 32 bit integers).
-        immutable r = io_uring_register(payload.fd, RegisterOpCode.REGISTER_FILES, &fds[0], cast(uint)fds.length);
-        if (_expect(r < 0, false)) return -errno;
+        immutable r = payload.doRegister(RegisterOpCode.REGISTER_FILES, &fds[0], cast(uint)fds.length);
+        if (_expect(r < 0, false)) return r;
         return 0;
     }
 
@@ -846,11 +873,10 @@ struct Uring
         static assert (Update.sizeof == 16);
 
         Update u = { offset: off, data: cast(ulong)&fds[0] };
-        immutable r = io_uring_register(
-            payload.fd,
+        immutable r = payload.doRegister(
             RegisterOpCode.REGISTER_FILES_UPDATE,
             &u, cast(uint)fds.length);
-        if (_expect(r < 0, false)) return -errno;
+        if (_expect(r < 0, false)) return r;
         return 0;
     }
 
@@ -865,8 +891,8 @@ struct Uring
     int unregisterFiles() @trusted
     in (payload !is null, "Uring hasn't been initialized yet")
     {
-        immutable r = io_uring_register(payload.fd, RegisterOpCode.UNREGISTER_FILES, null, 0);
-        if (_expect(r < 0, false)) return -errno;
+        immutable r = payload.doRegister(RegisterOpCode.UNREGISTER_FILES, null, 0);
+        if (_expect(r < 0, false)) return r;
         return 0;
     }
 
@@ -881,8 +907,8 @@ struct Uring
     int registerEventFD(int eventFD) @trusted
     in (payload !is null, "Uring hasn't been initialized yet")
     {
-        immutable r = io_uring_register(payload.fd, RegisterOpCode.REGISTER_EVENTFD, &eventFD, 1);
-        if (_expect(r < 0, false)) return -errno;
+        immutable r = payload.doRegister(RegisterOpCode.REGISTER_EVENTFD, &eventFD, 1);
+        if (_expect(r < 0, false)) return r;
         return 0;
     }
 
@@ -900,8 +926,8 @@ struct Uring
     int registerEventFDAsync(int eventFD) @trusted
     in (payload !is null, "Uring hasn't been initialized yet")
     {
-        immutable r = io_uring_register(payload.fd, RegisterOpCode.REGISTER_EVENTFD_ASYNC, &eventFD, 1);
-        if (_expect(r < 0, false)) return -errno;
+        immutable r = payload.doRegister(RegisterOpCode.REGISTER_EVENTFD_ASYNC, &eventFD, 1);
+        if (_expect(r < 0, false)) return r;
         return 0;
     }
 
@@ -913,8 +939,8 @@ struct Uring
     int unregisterEventFD() @trusted
     in (payload !is null, "Uring hasn't been initialized yet")
     {
-        immutable r = io_uring_register(payload.fd, RegisterOpCode.UNREGISTER_EVENTFD, null, 0);
-        if (_expect(r < 0, false)) return -errno;
+        immutable r = payload.doRegister(RegisterOpCode.UNREGISTER_EVENTFD, null, 0);
+        if (_expect(r < 0, false)) return r;
         return 0;
     }
 
@@ -928,8 +954,8 @@ struct Uring
     int registerPersonality() @trusted
     in (payload !is null, "Uring hasn't been initialized yet")
     {
-        immutable r = io_uring_register(payload.fd, RegisterOpCode.REGISTER_PERSONALITY, null, 0);
-        if (_expect(r < 0, false)) return -errno;
+        immutable r = payload.doRegister(RegisterOpCode.REGISTER_PERSONALITY, null, 0);
+        if (_expect(r < 0, false)) return r;
         return r;
     }
 
@@ -942,8 +968,8 @@ struct Uring
     int unregisterPersonality(int id) @trusted
     in (payload !is null, "Uring hasn't been initialized yet")
     {
-        immutable r = io_uring_register(payload.fd, RegisterOpCode.UNREGISTER_PERSONALITY, null, id);
-        if (_expect(r < 0, false)) return -errno;
+        immutable r = payload.doRegister(RegisterOpCode.UNREGISTER_PERSONALITY, null, id);
+        if (_expect(r < 0, false)) return r;
         return 0;
     }
 
@@ -958,8 +984,8 @@ struct Uring
     in (payload !is null, "Uring hasn't been initialized yet")
     {
         reg.flags = cast(ushort)(reg.flags | flags);
-        immutable r = io_uring_register(payload.fd, RegisterOpCode.REGISTER_PBUF_RING, &reg, 1);
-        if (_expect(r < 0, false)) return -errno;
+        immutable r = payload.doRegister(RegisterOpCode.REGISTER_PBUF_RING, &reg, 1);
+        if (_expect(r < 0, false)) return r;
         return 0;
     }
 
@@ -974,8 +1000,8 @@ struct Uring
     {
         io_uring_buf_reg reg;
         reg.bgid = cast(ushort)bgid;
-        immutable r = io_uring_register(payload.fd, RegisterOpCode.UNREGISTER_PBUF_RING, &reg, 1);
-        if (_expect(r < 0, false)) return -errno;
+        immutable r = payload.doRegister(RegisterOpCode.UNREGISTER_PBUF_RING, &reg, 1);
+        if (_expect(r < 0, false)) return r;
         return 0;
     }
 
@@ -991,7 +1017,8 @@ struct Uring
      * forbid `IORING_UNREGISTER_RING_FDS`); on another thread it stays registered (and the ring
      * alive) until this thread exits.
      *
-     * Returns: On success, returns 0. On error, `-errno` (`-EEXIST` if already registered).
+     * Returns: On success, returns 0. On error, `-errno` (`-EEXIST` if already registered,
+     *          also for a ring set up with `SetupFlags.REGISTERED_FD_ONLY`).
      */
     int registerRingFd() @trusted
     in (payload !is null, "Uring hasn't been initialized yet")
@@ -1000,8 +1027,8 @@ struct Uring
         io_uring_rsrc_update up;
         up.data = cast(ulong)payload.fd;
         up.offset = -1U;
-        immutable r = io_uring_register(payload.fd, RegisterOpCode.REGISTER_RING_FDS, &up, 1);
-        if (_expect(r < 0, false)) return -errno;
+        immutable r = payload.doRegister(RegisterOpCode.REGISTER_RING_FDS, &up, 1);
+        if (_expect(r < 0, false)) return r;
         if (r == 1)
         {
             payload.enterFd = cast(int)up.offset;
@@ -1015,18 +1042,19 @@ struct Uring
      * Reverts `registerRingFd` — subsequent `io_uring_enter(2)` calls use the real ring fd again.
      * Mirrors liburing's `io_uring_unregister_ring_fd`.
      *
-     * Returns: On success, returns 0. On error, `-errno` (`-EINVAL` if not registered,
-     *          `-EBADF` on another thread than the one that registered it).
+     * Returns: On success, returns 0. On error, `-errno` (`-EINVAL` if not registered or set up
+     *          with `SetupFlags.REGISTERED_FD_ONLY`, `-EBADF` on another thread than the one
+     *          that registered it).
      */
     int unregisterRingFd() @trusted
     in (payload !is null, "Uring hasn't been initialized yet")
     {
-        if (!payload.regRing) return -EINVAL;
+        if (!payload.regRing || payload.fd < 0) return -EINVAL; // no fd to go back to
         if (!payload.onOwnerThread()) return -EBADF; // the index belongs to another thread
         io_uring_rsrc_update up;
         up.offset = cast(uint)payload.enterFd;
-        immutable r = io_uring_register(payload.fd, RegisterOpCode.UNREGISTER_RING_FDS, &up, 1);
-        if (_expect(r < 0, false)) return -errno;
+        immutable r = payload.doRegister(RegisterOpCode.UNREGISTER_RING_FDS, &up, 1);
+        if (_expect(r < 0, false)) return r;
         if (r == 1)
         {
             payload.enterFd = payload.fd;
@@ -1061,11 +1089,10 @@ struct Uring
             data: cast(ulong)&data[0],
             tags: cast(ulong)&tags[0]
         };
-        immutable ret = io_uring_register(
-            payload.fd,
+        immutable ret = payload.doRegister(
             type,
             &r, r.sizeof);
-        if (_expect(ret < 0, false)) return -errno;
+        if (_expect(ret < 0, false)) return ret;
         return 0;
     }
 
@@ -1099,8 +1126,8 @@ struct Uring
             tags: cast(ulong)&tags[0],
             nr: cast(uint)data.length,
         };
-        immutable r = io_uring_register(payload.fd, type, &u, u.sizeof);
-        if (_expect(r < 0, false)) return -errno;
+        immutable r = payload.doRegister(type, &u, u.sizeof);
+        if (_expect(r < 0, false)) return r;
         return r;
     }
 
@@ -1119,8 +1146,8 @@ struct Uring
     int registerRestrictions(scope ref io_uring_restriction res) @trusted
     in (payload !is null, "Uring hasn't been initialized yet")
     {
-        immutable r = io_uring_register(payload.fd, RegisterOpCode.REGISTER_RESTRICTIONS, &res, 1);
-        if (_expect(r < 0, false)) return -errno;
+        immutable r = payload.doRegister(RegisterOpCode.REGISTER_RESTRICTIONS, &res, 1);
+        if (_expect(r < 0, false)) return r;
         return 0;
     }
 
@@ -1135,8 +1162,8 @@ struct Uring
     int enableRings() @trusted
     in (payload !is null, "Uring hasn't been initialized yet")
     {
-        immutable r = io_uring_register(payload.fd, RegisterOpCode.ENABLE_RINGS, null, 0);
-        if (_expect(r < 0, false)) return -errno;
+        immutable r = payload.doRegister(RegisterOpCode.ENABLE_RINGS, null, 0);
+        if (_expect(r < 0, false)) return r;
         return 0;
     }
 
@@ -1151,9 +1178,9 @@ struct Uring
     int registerIOWQAffinity(cpu_set_t[] cpus) @trusted
     in (cpus.length)
     {
-        immutable r = io_uring_register(payload.fd, RegisterOpCode.REGISTER_IOWQ_AFF, cpus.ptr,
+        immutable r = payload.doRegister(RegisterOpCode.REGISTER_IOWQ_AFF, cpus.ptr,
             cast(uint)(cpus.length * cpu_set_t.sizeof)); // size of the mask in bytes
-        if (_expect(r < 0, false)) return -errno;
+        if (_expect(r < 0, false)) return r;
         return 0;
     }
 
@@ -1164,8 +1191,8 @@ struct Uring
      */
     int unregisterIOWQAffinity() @trusted
     {
-        immutable r = io_uring_register(payload.fd, RegisterOpCode.UNREGISTER_IOWQ_AFF, null, 0);
-        if (_expect(r < 0, false)) return -errno;
+        immutable r = payload.doRegister(RegisterOpCode.UNREGISTER_IOWQ_AFF, null, 0);
+        if (_expect(r < 0, false)) return r;
         return 0;
     }
 
@@ -1186,8 +1213,8 @@ struct Uring
      */
     int registerIOWQMaxWorkers(ref uint[2] workers) @trusted
     {
-        immutable r = io_uring_register(payload.fd, RegisterOpCode.REGISTER_IOWQ_MAX_WORKERS, &workers, 2);
-        if (_expect(r < 0, false)) return -errno;
+        immutable r = payload.doRegister(RegisterOpCode.REGISTER_IOWQ_MAX_WORKERS, &workers, 2);
+        if (_expect(r < 0, false)) return r;
         return 0;
     }
 
@@ -1201,8 +1228,8 @@ struct Uring
     int registerSyncCancel(scope ref io_uring_sync_cancel_reg reg) @trusted
     in (payload !is null, "Uring hasn't been initialized yet")
     {
-        immutable r = io_uring_register(payload.fd, RegisterOpCode.REGISTER_SYNC_CANCEL, &reg, 1);
-        if (_expect(r < 0, false)) return -errno;
+        immutable r = payload.doRegister(RegisterOpCode.REGISTER_SYNC_CANCEL, &reg, 1);
+        if (_expect(r < 0, false)) return r;
         return r;
     }
 
@@ -1219,8 +1246,8 @@ struct Uring
         io_uring_file_index_range range;
         range.off = off;
         range.len = len;
-        immutable r = io_uring_register(payload.fd, RegisterOpCode.REGISTER_FILE_ALLOC_RANGE, &range, 0);
-        if (_expect(r < 0, false)) return -errno;
+        immutable r = payload.doRegister(RegisterOpCode.REGISTER_FILE_ALLOC_RANGE, &range, 0);
+        if (_expect(r < 0, false)) return r;
         return 0;
     }
 
@@ -1233,8 +1260,8 @@ struct Uring
     int bufRingStatus(scope ref io_uring_buf_status status) @trusted
     in (payload !is null, "Uring hasn't been initialized yet")
     {
-        immutable r = io_uring_register(payload.fd, RegisterOpCode.REGISTER_PBUF_STATUS, &status, 1);
-        if (_expect(r < 0, false)) return -errno;
+        immutable r = payload.doRegister(RegisterOpCode.REGISTER_PBUF_STATUS, &status, 1);
+        if (_expect(r < 0, false)) return r;
         return 0;
     }
 
@@ -1248,8 +1275,8 @@ struct Uring
     int registerNapi(scope ref io_uring_napi napi) @trusted
     in (payload !is null, "Uring hasn't been initialized yet")
     {
-        immutable r = io_uring_register(payload.fd, RegisterOpCode.REGISTER_NAPI, &napi, 1);
-        if (_expect(r < 0, false)) return -errno;
+        immutable r = payload.doRegister(RegisterOpCode.REGISTER_NAPI, &napi, 1);
+        if (_expect(r < 0, false)) return r;
         return 0;
     }
 
@@ -1262,8 +1289,8 @@ struct Uring
     int unregisterNapi(scope ref io_uring_napi napi) @trusted
     in (payload !is null, "Uring hasn't been initialized yet")
     {
-        immutable r = io_uring_register(payload.fd, RegisterOpCode.UNREGISTER_NAPI, &napi, 1);
-        if (_expect(r < 0, false)) return -errno;
+        immutable r = payload.doRegister(RegisterOpCode.UNREGISTER_NAPI, &napi, 1);
+        if (_expect(r < 0, false)) return r;
         return 0;
     }
 
@@ -1278,8 +1305,8 @@ struct Uring
     {
         io_uring_clock_register reg;
         reg.clockid = clockid;
-        immutable r = io_uring_register(payload.fd, RegisterOpCode.REGISTER_CLOCK, &reg, 0);
-        if (_expect(r < 0, false)) return -errno;
+        immutable r = payload.doRegister(RegisterOpCode.REGISTER_CLOCK, &reg, 0);
+        if (_expect(r < 0, false)) return r;
         return 0;
     }
 
@@ -1287,7 +1314,9 @@ struct Uring
      * Clone the entire registered-buffer table from `src` into this ring (`dst`). The two
      * rings can be in the same or different processes (passed by ring fd). The destination
      * ring must not already have buffers registered unless `flags` includes
-     * `IORING_REGISTER_DST_REPLACE`.
+     * `IORING_REGISTER_DST_REPLACE`. A `src` set up with `SetupFlags.REGISTERED_FD_ONLY` is
+     * passed by its index with `IORING_REGISTER_SRC_REGISTERED` (`-EBADF` on another thread
+     * than the one that set it up).
      *
      * Note: Available from Linux 6.12
      */
@@ -1309,13 +1338,19 @@ struct Uring
     in (src.payload !is null, "Source Uring hasn't been initialized")
     {
         io_uring_clone_buffers cb;
-        cb.src_fd  = cast(uint)src.payload.fd;
-        cb.flags   = flags & ~IORING_REGISTER_SRC_REGISTERED; // src always passed as a raw fd here
+        cb.flags   = flags & ~IORING_REGISTER_SRC_REGISTERED;
+        if (src.payload.fd >= 0) cb.src_fd = cast(uint)src.payload.fd;
+        else // REGISTERED_FD_ONLY: by its index, which is valid on its owner thread only
+        {
+            if (!src.payload.onOwnerThread()) return -EBADF;
+            cb.src_fd = cast(uint)src.payload.enterFd;
+            cb.flags |= IORING_REGISTER_SRC_REGISTERED;
+        }
         cb.src_off = srcOff;
         cb.dst_off = dstOff;
         cb.nr      = nr;
-        immutable r = io_uring_register(payload.fd, RegisterOpCode.REGISTER_CLONE_BUFFERS, &cb, 1);
-        if (_expect(r < 0, false)) return -errno;
+        immutable r = payload.doRegister(RegisterOpCode.REGISTER_CLONE_BUFFERS, &cb, 1);
+        if (_expect(r < 0, false)) return r;
         return 0;
     }
 
@@ -1332,8 +1367,8 @@ struct Uring
     in (payload !is null, "Uring hasn't been initialized yet")
     {
         if (payload.appMem) return -EINVAL;
-        immutable r = io_uring_register(payload.fd, RegisterOpCode.REGISTER_RESIZE_RINGS, &newParams, 1);
-        if (_expect(r < 0, false)) return -errno;
+        immutable r = payload.doRegister(RegisterOpCode.REGISTER_RESIZE_RINGS, &newParams, 1);
+        if (_expect(r < 0, false)) return r;
 
         // The kernel atomically swaps the underlying ring memory. Drop the old mappings
         // (the file descriptor is unchanged) and re-map with the params it just filled in.
@@ -1358,8 +1393,8 @@ struct Uring
     int registerMemRegion(scope ref io_uring_mem_region_reg reg) @trusted
     in (payload !is null, "Uring hasn't been initialized yet")
     {
-        immutable r = io_uring_register(payload.fd, RegisterOpCode.REGISTER_MEM_REGION, &reg, 1);
-        if (_expect(r < 0, false)) return -errno;
+        immutable r = payload.doRegister(RegisterOpCode.REGISTER_MEM_REGION, &reg, 1);
+        if (_expect(r < 0, false)) return r;
         return 0;
     }
 
@@ -1398,8 +1433,8 @@ struct Uring
         mr.region_uptr = cast(ulong)cast(void*)&desc;
         mr.flags       = IORING_MEM_REGION_REG_WAIT_ARG;
 
-        immutable r = io_uring_register(payload.fd, RegisterOpCode.REGISTER_MEM_REGION, &mr, 1);
-        if (_expect(r < 0, false)) return -errno;
+        immutable r = payload.doRegister(RegisterOpCode.REGISTER_MEM_REGION, &mr, 1);
+        if (_expect(r < 0, false)) return r;
         return 0;
     }
 
@@ -1419,6 +1454,7 @@ struct Uring
         // into the registered wait region and requires `argsz == io_uring_reg_wait.sizeof`.
         EnterFlags flags = EnterFlags.GETEVENTS | EnterFlags.EXT_ARG | EnterFlags.EXT_ARG_REG;
         immutable ringFd = payload.enterTarget(flags);
+        if (_expect(ringFd < 0, false)) return ringFd; // nothing published to the kernel
         if (len > 0) payload.sq.flushTail();
         if (len > 0 && (payload.params.flags & SetupFlags.SQPOLL))
         {
@@ -1483,8 +1519,8 @@ struct Uring
     int registerIfq(scope ref io_uring_zcrx_ifq_reg reg) @trusted
     in (payload !is null, "Uring hasn't been initialized yet")
     {
-        immutable r = io_uring_register(payload.fd, RegisterOpCode.REGISTER_ZCRX_IFQ, &reg, 1);
-        if (_expect(r < 0, false)) return -errno;
+        immutable r = payload.doRegister(RegisterOpCode.REGISTER_ZCRX_IFQ, &reg, 1);
+        if (_expect(r < 0, false)) return r;
         return 0;
     }
 
@@ -1500,8 +1536,8 @@ struct Uring
     int registerZcrxCtrl(scope ref zcrx_ctrl ctrl) @trusted
     in (payload !is null, "Uring hasn't been initialized yet")
     {
-        immutable r = io_uring_register(payload.fd, RegisterOpCode.REGISTER_ZCRX_CTRL, &ctrl, 0);
-        if (_expect(r < 0, false)) return -errno;
+        immutable r = payload.doRegister(RegisterOpCode.REGISTER_ZCRX_CTRL, &ctrl, 0);
+        if (_expect(r < 0, false)) return r;
         return 0;
     }
 
@@ -1531,8 +1567,8 @@ struct Uring
     int registerBpfFilter(scope ref io_uring_bpf bpf) @trusted
     in (payload !is null, "Uring hasn't been initialized yet")
     {
-        immutable r = io_uring_register(payload.fd, RegisterOpCode.REGISTER_BPF_FILTER, &bpf, 1);
-        if (_expect(r < 0, false)) return -errno;
+        immutable r = payload.doRegister(RegisterOpCode.REGISTER_BPF_FILTER, &bpf, 1);
+        if (_expect(r < 0, false)) return r;
         return 0;
     }
 
@@ -3237,12 +3273,13 @@ struct UringDesc
     ~this() @trusted
     {
         // the index lives in the owner thread's table: on another thread it would be another
-        // ring's, so the ring stays registered there until that thread exits
+        // ring's, so the ring stays registered there until that thread exits; without an fd
+        // (REGISTERED_FD_ONLY) unregistering the index destroys the ring
         if (regRing && onOwnerThread())
         {
             io_uring_rsrc_update up;
             up.offset = cast(uint)enterFd;
-            io_uring_register(fd, RegisterOpCode.UNREGISTER_RING_FDS, &up, 1);
+            doRegister(RegisterOpCode.UNREGISTER_RING_FDS, &up, 1);
         }
         if (regBuffers) free(cast(void*)&regBuffers[0]);
         if (!appMem)
@@ -3268,7 +3305,8 @@ struct UringDesc
 
     // The fd for io_uring_enter(2) on the calling thread, `ENTER_REGISTERED_RING` added to
     // `flags` when it is the registered index. On another thread than the index's owner the
-    // real fd. Only a thread local read, no syscall (a forked child starts with a new token).
+    // real fd, `-EBADF` for a ring without one. Only a thread local read, no syscall (a forked
+    // child starts with a new token).
     int enterTarget(ref EnterFlags flags) const @safe
     {
         pragma(inline, true);
@@ -3278,7 +3316,22 @@ struct UringDesc
             flags |= EnterFlags.ENTER_REGISTERED_RING;
             return enterFd;
         }
-        return fd;
+        return fd >= 0 ? fd : -EBADF;
+    }
+
+    // io_uring_register(2) on this ring: its fd when it has one (also after registerRingFd),
+    // else its index on the owner thread. Returns the result or `-errno`.
+    int doRegister(RegisterOpCode opcode, const(void)* arg, uint nrArgs) @trusted
+    {
+        int r;
+        if (fd >= 0) r = io_uring_register(fd, opcode, arg, nrArgs);
+        else
+        {
+            if (!onOwnerThread()) return -EBADF;
+            r = io_uring_register(enterFd,
+                cast(RegisterOpCode)(opcode | RegisterOpCode.REGISTER_USE_REGISTERED_RING), arg, nrArgs);
+        }
+        return r < 0 ? -errno : r;
     }
 
     private auto mapRings() @trusted
@@ -3758,7 +3811,7 @@ private int ringMemLayout(uint entries, ref const SetupParameters params, out Ri
 
     immutable flags = params.flags;
     immutable pageSize = systemPageSize();
-    if (pageSize == 0 || (flags & SetupFlags.REGISTERED_FD_ONLY) || entries == 0) return -EINVAL;
+    if (pageSize == 0 || entries == 0) return -EINVAL;
     if (entries > maxEntries)
     {
         if (!(flags & SetupFlags.CLAMP)) return -EINVAL;

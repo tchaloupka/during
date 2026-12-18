@@ -15,6 +15,7 @@ version (D_BetterC)
     import tests.pipe;
     import tests.poll;
     import tests.register;
+    import tests.registered_fd;
     import tests.rw;
     import tests.socket;
     import tests.sqe128;
@@ -40,6 +41,7 @@ version (D_BetterC)
         runTests!("Pipe tests", tests.pipe);
         runTests!("Poll tests", tests.poll);
         runTests!("Register tests", tests.register);
+        runTests!("Registered-fd tests", tests.registered_fd);
         runTests!("RW tests", tests.rw);
         runTests!("Socket tests", tests.socket);
         runTests!("SQE128 tests", tests.sqe128);

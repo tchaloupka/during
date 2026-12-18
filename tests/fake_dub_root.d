@@ -20,6 +20,7 @@ version (test_root)
     static import tests.pipe;
     static import tests.poll;
     static import tests.register;
+    static import tests.registered_fd;
     static import tests.rw;
     static import tests.socket;
     static import tests.sqe128;
@@ -45,6 +46,7 @@ version (test_root)
         tests.pipe,
         tests.poll,
         tests.register,
+        tests.registered_fd,
         tests.rw,
         tests.socket,
         tests.sqe128,

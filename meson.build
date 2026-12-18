@@ -25,6 +25,7 @@ during_test_src = [
     'tests/pipe.d',
     'tests/poll.d',
     'tests/register.d',
+    'tests/registered_fd.d',
     'tests/rw.d',
     'tests/socket.d',
     'tests/sqe128.d',
