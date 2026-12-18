@@ -5,6 +5,17 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/).
 
+## [0.8.1] - 2026-12-18
+
+### Fixed
+
+- Copying an `Uring` that isn't initialized (for example where io_uring isn't
+  available) gives another uninitialized `Uring`. It used to fail an assert,
+  and dereference null in release builds.
+- Structs with an `Uring` member are copyable without a copy constructor of their own: the
+  copy constructor of `Uring` is `inout`, as the one the compiler generates for such structs
+  needs it to be (it failed with "generating an `inout` copy constructor failed").
+
 ## [0.8.0] - 2026-12-18
 
 Rings in memory provided by the caller (`NO_MMAP`), rings without an fd
@@ -130,6 +141,7 @@ Brings the uapi mirror up to Linux 7.3.
 - The `registerWaitReg` non-page-aligned test no longer depends on where a stack array
   happens to land.
 
+[0.8.1]: https://github.com/tchaloupka/during/compare/v0.8.0...v0.8.1
 [0.8.0]: https://github.com/tchaloupka/during/compare/v0.7.2...v0.8.0
 [0.7.2]: https://github.com/tchaloupka/during/compare/v0.7.1...v0.7.2
 [0.7.1]: https://github.com/tchaloupka/during/compare/v0.7.0...v0.7.1
