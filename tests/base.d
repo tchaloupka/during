@@ -70,6 +70,7 @@ struct utsname
 
 version (X86) enum SYS_uname = 122;
 else version (X86_64) enum SYS_uname = 63;
+else version (AArch64) enum SYS_uname = 160;
 else static assert(0, "Unsupported platform");
 
 extern (C) int syscall(int sysno, ...);
