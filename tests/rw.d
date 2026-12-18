@@ -238,7 +238,7 @@ unittest
 @("readv_fixed / writev_fixed round-trip")
 unittest
 {
-    if (!checkKernelVersion(6, 13)) return;
+    if (!checkKernelVersion(6, 15)) return; // IORING_OP_READV_FIXED
 
     Uring io;
     auto res = io.setup();

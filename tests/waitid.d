@@ -20,7 +20,7 @@ private enum WEXITED = 0x00000004;
 @("waitid child exit")
 unittest
 {
-    if (!checkKernelVersion(6, 5)) return;
+    if (!checkKernelVersion(6, 7)) return; // IORING_OP_WAITID
 
     auto pid = fork();
     assert(pid >= 0, "fork()");
