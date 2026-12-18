@@ -263,11 +263,14 @@ struct Uring
     in (payload !is null, "Uring hasn't been initialized yet")
     {
         Probe res;
-        immutable ret = () @trusted { return io_uring_register(
-            payload.fd,
-            RegisterOpCode.REGISTER_PROBE,
-            cast(void*)&res.probe, res.ops.length
-        ); }();
+        immutable ret = () @trusted {
+            immutable r = io_uring_register(
+                payload.fd,
+                RegisterOpCode.REGISTER_PROBE,
+                cast(void*)&res.probe, res.ops.length
+            );
+            return r < 0 ? -errno : r;
+        }();
         if (ret < 0) res.err = ret;
         return res;
     }
