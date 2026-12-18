@@ -403,13 +403,18 @@ struct Uring
 
     private UringDesc* payload;
 
-    /// Copy constructor
-    this(ref return scope Uring rhs) @safe pure
+    /**
+     * Copy constructor. A copy of an `Uring` that isn't initialized isn't initialized either.
+     *
+     * It is `inout`, so that structs with an `Uring` member are copyable without a copy
+     * constructor of their own (the one the compiler generates for them is `inout`).
+     */
+    this(ref return scope inout Uring rhs) inout @trusted pure
     {
-        assert(rhs.payload !is null, "rhs payload is null");
+        if (rhs.payload is null) return;
         // debug printf("uring(%d): copy\n", rhs.payload.fd);
         this.payload = rhs.payload;
-        this.payload.refs++;
+        (cast(UringDesc*)rhs.payload).refs++; // the reference count isn't part of the handle's constness
     }
 
     /// Destructor

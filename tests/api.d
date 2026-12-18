@@ -7,6 +7,45 @@ import core.sys.linux.errno;
 version (D_Exceptions) import std.exception : assertThrown;
 import std.range;
 
+@("Copy of an uninitialized Uring")
+unittest
+{
+    Uring io;
+    auto copy = io; // used to assert, a null dereference in release builds
+    Uring other = copy;
+
+    // the copies are independent and can be set up on their own
+    auto res = copy.setup();
+    assert(res >= 0, "Error initializing IO");
+    auto copy2 = copy;
+    assert(copy2.fd == copy.fd);
+    assert(other.setup() >= 0);
+    assert(other.fd != copy.fd);
+}
+
+@("Copy of a struct with an Uring member")
+unittest
+{
+    static struct Holder { Uring io; int val; }
+
+    Holder a;
+    auto b = a; // uninitialized
+    assert(a.io.setup() >= 0, "Error initializing IO");
+    a.val = 42;
+    auto c = a;
+    assert(c.val == 42);
+    assert(c.io.fd == a.io.fd);
+
+    // the ring lives until its last copy is gone
+    a = b;
+    c.io.putWith!((ref SubmissionEntry e) { e.prepNop(); e.user_data = 1; }).submit(1);
+    assert(c.io.front.user_data == 1);
+
+    const Holder d = c;
+    const e = d;
+    assert(e.io.fd == c.io.fd);
+}
+
 @("Submission variants")
 unittest
 {
