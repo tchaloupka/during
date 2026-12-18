@@ -20,6 +20,7 @@ during_test_src = [
     'tests/futex.d',
     'tests/helpers.d',
     'tests/msg.d',
+    'tests/no_mmap.d',
     'tests/package.d',
     'tests/pipe.d',
     'tests/poll.d',

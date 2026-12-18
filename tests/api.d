@@ -408,22 +408,19 @@ unittest
     io.popFront();
 }
 
-@("no_mmap setup is rejected by wrapper")
+@("setup rejects NO_MMAP and REGISTERED_FD_ONLY")
 unittest
 {
-    if (!checkKernelVersion(6, 5)) return;
-
+    // rings in caller memory only through setupMem; REGISTERED_FD_ONLY isn't supported
     SetupParameters params;
     params.flags = SetupFlags.NO_MMAP;
-
     Uring io;
-    auto res = io.setup(4, params);
-    assert(res == -EINVAL, "NO_MMAP requires caller-owned ring memory, which this wrapper does not expose");
+    assert(io.setup(4, params) == -EINVAL, "NO_MMAP");
 
     params.flags = SetupFlags.NO_MMAP | SetupFlags.REGISTERED_FD_ONLY;
-    Uring io2;
-    res = io2.setup(4, params);
-    assert(res == -EINVAL, "REGISTERED_FD_ONLY depends on the unsupported NO_MMAP path");
+    assert(io.setup(4, params) == -EINVAL, "NO_MMAP | REGISTERED_FD_ONLY");
+
+    assert(io.setup(4, SetupFlags.REGISTERED_FD_ONLY) == -EINVAL, "REGISTERED_FD_ONLY");
 }
 
 @("no_sqarray NOP round-trip")

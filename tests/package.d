@@ -11,6 +11,7 @@ version (D_BetterC)
     import tests.futex;
     import tests.helpers;
     import tests.msg;
+    import tests.no_mmap;
     import tests.pipe;
     import tests.poll;
     import tests.register;
@@ -35,6 +36,7 @@ version (D_BetterC)
         runTests!("Futex tests", tests.futex);
         runTests!("Helper tests", tests.helpers);
         runTests!("Msg tests", tests.msg);
+        runTests!("NO_MMAP tests", tests.no_mmap);
         runTests!("Pipe tests", tests.pipe);
         runTests!("Poll tests", tests.poll);
         runTests!("Register tests", tests.register);

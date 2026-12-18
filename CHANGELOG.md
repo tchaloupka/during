@@ -9,9 +9,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- `setupMem` (`IORING_SETUP_NO_MMAP`, Linux 6.5; liburing's `io_uring_queue_init_mem`):
+  a ring in memory provided by the caller, in one buffer (returns the bytes used, so more
+  rings can follow) or in separate regions for the SQEs and the rings, and `ringMemSize`,
+  the bytes needed for given entries and setup parameters. The memory is never unmapped
+  by `during`; `resizeRings` returns `-EINVAL` for such rings.
 - `SubmissionQueueRingOffsets.user_addr` and `CompletionQueueRingOffsets.user_addr`
   (Linux 6.5, `resv2` before): the addresses of the SQE array and of the rings memory used
-  with `SetupFlags.NO_MMAP`. `setup()` still rejects `NO_MMAP`.
+  with `SetupFlags.NO_MMAP`. `setup()` rejects `NO_MMAP`, `setupMem` sets them.
 - `AT_FDCWD` variants of the path helpers, as in liburing: `prepOpen`, `prepOpenDirect`,
   `prepUnlink`, `prepRename`, `prepMkdir` and `prepSymlink`.
 - `prepSendmsgZcFixed` (Linux 6.15): zero-copy `sendmsg` from a registered buffer.
