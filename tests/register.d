@@ -394,7 +394,7 @@ unittest
 
     assert(hdr.result == 0, "query failed");
     assert(hdr.size <= data.sizeof);
-    assert(data.nr_request_opcodes > Operation.NOP128, "nr_request_opcodes");
+    assert(data.nr_request_opcodes > Operation.PIPE, "nr_request_opcodes"); // last one of 6.18
     assert(data.nr_register_opcodes > RegisterOpCode.REGISTER_QUERY, "nr_register_opcodes");
     assert(data.nr_query_opcodes > IO_URING_QUERY_OPCODES, "nr_query_opcodes");
     assert(data.feature_flags & SetupFeatures.NODROP, "feature_flags");

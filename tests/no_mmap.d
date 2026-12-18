@@ -202,11 +202,13 @@ unittest
     assert(ringMemSize(8, params, sqesSize, ringsSize) == 2 * pageSize);
     assert(sqesSize == pageSize && ringsSize == pageSize);
 
-    // 64 entries: the SQEs still fit their page, the rings (2 * (64 + 128 * 16) + 64 * 4) don't
+    // a page of SQEs (64 with 4K pages): they still fit their page, the rings
+    // (2 * (64 + 2 * n * 16) + n * 4) don't
+    immutable n = cast(uint)(pageSize / 64);
     Uring io2;
-    assert(ringMemSize(64, params, sqesSize, ringsSize) == 3 * pageSize);
+    assert(ringMemSize(n, params, sqesSize, ringsSize) == 3 * pageSize);
     assert(sqesSize == pageSize && ringsSize == 2 * pageSize);
-    assert(io2.setupMem(64, params, sqes, rings) == -ENOMEM);
+    assert(io2.setupMem(n, params, sqes, rings) == -ENOMEM);
 }
 
 @("setupMem rejects bad memory and arguments before the syscall")
