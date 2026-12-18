@@ -385,6 +385,29 @@ unittest
     assert(cqe.user_data == 7);
 }
 
+@("failed setup closes nothing and leaves the Uring reusable")
+unittest
+{
+    import core.sys.posix.fcntl : fcntl, F_GETFD;
+
+    // fd 0 is the one a zeroed payload would close
+    immutable fd0Open = () @trusted { return fcntl(0, F_GETFD); }() != -1;
+
+    Uring io;
+    assert(io.setup(0) == -EINVAL, "setup with 0 entries");
+    {
+        Uring other;
+        assert(other.setup(1u << 31) == -EINVAL, "setup with too many entries");
+    } // destructor of a Uring after a failed setup
+    if (fd0Open) assert(() @trusted { return fcntl(0, F_GETFD); }() != -1, "fd 0 was closed");
+
+    assert(io.setup(4) == 0, "setup after a failed one");
+    io.putWith!((ref SubmissionEntry e) { e.prepNop(); e.user_data = 1; });
+    assert(io.submit(1) == 1);
+    assert(io.front.user_data == 1 && io.front.res == 0);
+    io.popFront();
+}
+
 @("no_mmap setup is rejected by wrapper")
 unittest
 {
