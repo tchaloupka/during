@@ -609,17 +609,17 @@ struct Uring
         immutable len = cast(int)payload.sq.length;
         if (_expect(len > 0, true)) // anything to submit?
         {
+            EnterFlags flags;
+            immutable ringFd = payload.enterTarget(flags);
             payload.sq.flushTail(); // advance queue index
 
-            EnterFlags flags;
             if (payload.params.flags & SetupFlags.SQPOLL)
             {
                 if (_expect(payload.sq.needsWakeup, false))
                     flags |= EnterFlags.SQ_WAKEUP;
                 else return len; // fast poll
             }
-            if (payload.regRing) flags |= EnterFlags.ENTER_REGISTERED_RING;
-            immutable r = io_uring_enter(payload.enterFd, len, 0, flags, args);
+            immutable r = io_uring_enter(ringFd, len, 0, flags, args);
             if (_expect(r < 0, false)) return -errno;
             payload.sq.submitted(r);
             return r;
@@ -661,8 +661,8 @@ struct Uring
         pragma(inline);
         if (payload.cq.length >= want) return 0; // we don't need to syscall
         EnterFlags flags = EnterFlags.GETEVENTS;
-        if (payload.regRing) flags |= EnterFlags.ENTER_REGISTERED_RING;
-        immutable r = io_uring_enter(payload.enterFd, 0, want, flags, args);
+        immutable ringFd = payload.enterTarget(flags);
+        immutable r = io_uring_enter(ringFd, 0, want, flags, args);
         if (_expect(r < 0, false)) return -errno;
         return 0;
     }
@@ -686,16 +686,16 @@ struct Uring
         immutable len = cast(int)payload.sq.length;
         if (_expect(len > 0, true)) // anything to submit?
         {
+            EnterFlags flags = EnterFlags.GETEVENTS;
+            immutable ringFd = payload.enterTarget(flags);
             payload.sq.flushTail(); // advance queue index
 
-            EnterFlags flags = EnterFlags.GETEVENTS;
             if (payload.params.flags & SetupFlags.SQPOLL)
             {
                 if (_expect(payload.sq.needsWakeup, false))
                     flags |= EnterFlags.SQ_WAKEUP;
             }
-            if (payload.regRing) flags |= EnterFlags.ENTER_REGISTERED_RING;
-            immutable r = io_uring_enter(payload.enterFd, len, want, flags, args);
+            immutable r = io_uring_enter(ringFd, len, want, flags, args);
             if (_expect(r < 0, false)) return -errno;
             payload.sq.submitted(r);
             return r;
@@ -985,6 +985,12 @@ struct Uring
      * `EnterFlags.ENTER_REGISTERED_RING` to every `io_uring_enter(2)`, avoiding the fdget/fdput
      * cost on each call. Mirrors liburing's `io_uring_register_ring_fd`.
      *
+     * The index is in the calling thread's table of registered rings (16 per thread): on other
+     * threads the ring is entered through its fd. Destroying the last copy of the `Uring` on
+     * this thread unregisters the index (best effort: not when registration restrictions
+     * forbid `IORING_UNREGISTER_RING_FDS`); on another thread it stays registered (and the ring
+     * alive) until this thread exits.
+     *
      * Returns: On success, returns 0. On error, `-errno` (`-EEXIST` if already registered).
      */
     int registerRingFd() @trusted
@@ -1000,6 +1006,7 @@ struct Uring
         {
             payload.enterFd = cast(int)up.offset;
             payload.regRing = true;
+            payload.setOwner();
         }
         return 0;
     }
@@ -1008,12 +1015,14 @@ struct Uring
      * Reverts `registerRingFd` — subsequent `io_uring_enter(2)` calls use the real ring fd again.
      * Mirrors liburing's `io_uring_unregister_ring_fd`.
      *
-     * Returns: On success, returns 0. On error, `-errno` (`-EINVAL` if not registered).
+     * Returns: On success, returns 0. On error, `-errno` (`-EINVAL` if not registered,
+     *          `-EBADF` on another thread than the one that registered it).
      */
     int unregisterRingFd() @trusted
     in (payload !is null, "Uring hasn't been initialized yet")
     {
         if (!payload.regRing) return -EINVAL;
+        if (!payload.onOwnerThread()) return -EBADF; // the index belongs to another thread
         io_uring_rsrc_update up;
         up.offset = cast(uint)payload.enterFd;
         immutable r = io_uring_register(payload.fd, RegisterOpCode.UNREGISTER_RING_FDS, &up, 1);
@@ -1406,18 +1415,18 @@ struct Uring
     in (want > 0, "Invalid want value")
     {
         immutable len = cast(int)payload.sq.length;
-        if (len > 0) payload.sq.flushTail();
         // EXT_ARG_REG requires EXT_ARG to also be set; the kernel reads `arg` as a byte offset
         // into the registered wait region and requires `argsz == io_uring_reg_wait.sizeof`.
         EnterFlags flags = EnterFlags.GETEVENTS | EnterFlags.EXT_ARG | EnterFlags.EXT_ARG_REG;
+        immutable ringFd = payload.enterTarget(flags);
+        if (len > 0) payload.sq.flushTail();
         if (len > 0 && (payload.params.flags & SetupFlags.SQPOLL))
         {
             if (payload.sq.needsWakeup)
                 flags |= EnterFlags.SQ_WAKEUP;
         }
-        if (payload.regRing) flags |= EnterFlags.ENTER_REGISTERED_RING;
         immutable r = io_uring_enter(
-            payload.enterFd, len, want, flags,
+            ringFd, len, want, flags,
             cast(const(void)*)(cast(size_t)regIndex * io_uring_reg_wait.sizeof),
             io_uring_reg_wait.sizeof);
         if (_expect(r < 0, false)) return -errno;
@@ -3215,6 +3224,8 @@ struct UringDesc
     int fd;
     int enterFd;        // fd (or registered ring index) passed to io_uring_enter(2)
     bool regRing;       // true once registerRingFd() succeeded
+    pid_t ownerPid;     // process and thread (ownerToken) whose table holds the index
+    ulong owner;
     size_t refs;
     SetupParameters params;
     SubmissionQueue sq;
@@ -3225,6 +3236,14 @@ struct UringDesc
 
     ~this() @trusted
     {
+        // the index lives in the owner thread's table: on another thread it would be another
+        // ring's, so the ring stays registered there until that thread exits
+        if (regRing && onOwnerThread())
+        {
+            io_uring_rsrc_update up;
+            up.offset = cast(uint)enterFd;
+            io_uring_register(fd, RegisterOpCode.UNREGISTER_RING_FDS, &up, 1);
+        }
         if (regBuffers) free(cast(void*)&regBuffers[0]);
         if (!appMem)
         {
@@ -3233,6 +3252,33 @@ struct UringDesc
             if (cq.ring && cq.ring != sq.ring) munmap(cq.ring, cq.ringSize);
         }
         if (fd >= 0) close(fd);
+    }
+
+    // Called when the ring gets an index in the calling thread's table of registered rings.
+    void setOwner() @trusted
+    {
+        owner = ownerToken();
+        ownerPid = getpid();
+    }
+
+    bool onOwnerThread() const @trusted
+    {
+        return owner == ownerToken() && ownerPid == getpid();
+    }
+
+    // The fd for io_uring_enter(2) on the calling thread, `ENTER_REGISTERED_RING` added to
+    // `flags` when it is the registered index. On another thread than the index's owner the
+    // real fd. Only a thread local read, no syscall (a forked child starts with a new token).
+    int enterTarget(ref EnterFlags flags) const @safe
+    {
+        pragma(inline, true);
+        if (_expect(!regRing, true)) return enterFd;
+        if (_expect(owner == tlsOwnerToken, true))
+        {
+            flags |= EnterFlags.ENTER_REGISTERED_RING;
+            return enterFd;
+        }
+        return fd;
     }
 
     private auto mapRings() @trusted
@@ -3661,6 +3707,30 @@ private size_t roundUpToPage(size_t value, size_t pageSize) @safe pure nothrow @
 {
     if (pageSize == 0 || value > size_t.max - (pageSize - 1)) return 0;
     return ((value + pageSize - 1) / pageSize) * pageSize;
+}
+
+// Identity of the calling thread for the indexes in its table of registered rings: 0 until
+// the thread needs one, then unique in the process (and together with the pid across fork).
+// A forked child starts with 0 again (atfork handler), so inherited rings are entered by fd.
+ulong tlsOwnerToken;
+shared ulong lastOwnerToken;
+private shared bool atforkSet;
+
+// druntime's declaration isn't nothrow @nogc
+private extern (C) int pthread_atfork(void function() nothrow @nogc, void function() nothrow @nogc,
+    void function() nothrow @nogc) nothrow @nogc;
+
+private extern (C) void during_resetOwnerToken() nothrow @nogc { tlsOwnerToken = 0; }
+
+ulong ownerToken() @trusted nothrow @nogc
+{
+    if (_expect(tlsOwnerToken == 0, false))
+    {
+        import core.atomic : atomicOp, cas;
+        if (cas(&atforkSet, false, true)) pthread_atfork(null, null, &during_resetOwnerToken);
+        tlsOwnerToken = atomicOp!"+="(lastOwnerToken, 1);
+    }
+    return tlsOwnerToken;
 }
 
 // Page rounded sizes of the regions of a NO_MMAP ring.
