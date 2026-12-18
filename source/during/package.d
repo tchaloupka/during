@@ -22,6 +22,7 @@ import core.sys.posix.signal;
 import core.sys.posix.sys.socket;
 import core.sys.posix.sys.types;
 import core.sys.posix.sys.uio;
+import core.stdc.string : memset;
 import std.algorithm.comparison : among;
 import std.traits : Unqual;
 
@@ -58,15 +59,145 @@ int setup(ref Uring uring, uint entries, ref const SetupParameters params) @safe
 {
     assert(uring.payload is null, "Uring is already initialized");
     if (params.flags & (SetupFlags.NO_MMAP | SetupFlags.REGISTERED_FD_ONLY))
-        return -EINVAL; // this wrapper currently owns the ring mmap lifecycle
+        return -EINVAL; // NO_MMAP rings: see setupMem
 
-    uring.payload = () @trusted { return cast(UringDesc*)calloc(1, UringDesc.sizeof); }();
+    return () @trusted { return setupRing(uring, entries, params, null, null); }();
+}
+
+/**
+ * Setup new instance of io_uring with its rings in memory provided by the caller
+ * (`IORING_SETUP_NO_MMAP`, set by this function) instead of memory mapped from the kernel.
+ *
+ * `mem` holds the SQE array first, then (from the next page) the SQ and CQ rings; needs
+ * `ringMemSize(entries, params)` bytes. The memory must be page aligned, writable, of a kind
+ * the kernel can pin (anonymous, memfd / shm, hugetlb or heap memory; shared mappings of
+ * regular files are refused with `-EFAULT`), used by nothing else and stay mapped as long as
+ * any copy of `uring` exists. The bytes used are zeroed before the kernel is asked, so their
+ * content is lost also when the call fails after that.
+ *
+ * The memory is never unmapped by this library. After the last copy of `uring` is gone,
+ * unmapping it is always safe (the kernel keeps its pages pinned as long as it needs them),
+ * but reusing the bytes for something else is not: the ring is torn down asynchronously
+ * (requests in flight, a ring fd registered with `registerRingFd`, the `SQPOLL` thread) and
+ * the kernel can still write to it for a while.
+ *
+ * Upstream Linux 6.5 and 6.6 accept only one page per region (SQEs and rings), 6.7 - 6.9
+ * only physically contiguous pages (e.g. a huge page); from 6.10 any pages. Linux 6.14 - 7.2
+ * count the pages against `RLIMIT_MEMLOCK` (unless `CAP_IPC_LOCK`).
+ * `Uring.resizeRings` isn't supported on these rings.
+ *
+ * Params:
+ *     uring = `Uring` structure to be initialized (must not be already initialized)
+ *     entries = Number of entries to initialize uring with
+ *     params = `SetupParameters` to use to initialize uring (`REGISTERED_FD_ONLY` is refused)
+ *     mem = memory for the SQEs and the rings
+ *
+ * Returns: On success the number of bytes of `mem` used (more rings can follow behind them),
+ *          `-errno` otherwise: `-EINVAL` for invalid entries or flags or unaligned `mem`,
+ *          `-ENOMEM` when `mem` is too short, `-EFAULT` for `null` or memory the kernel can't
+ *          pin, `-EOVERFLOW` for `SQE_MIXED` / `CQE_MIXED` with a single entry, and whatever
+ *          else `io_uring_setup` fails with.
+ *
+ * C API: `io_uring_queue_init_mem` (liburing)
+ *
+ * Note: Available from Linux 6.5
+ */
+int setupMem(ref Uring uring, uint entries, ref const SetupParameters params, void[] mem) @system
+{
+    assert(uring.payload is null, "Uring is already initialized");
+    RingMemLayout l;
+    auto r = ringMemLayout(entries, params, l);
+    if (r < 0) return r;
+    r = checkRingMem(mem, l.sqesSize + l.ringsSize);
+    if (r < 0) return r;
+
+    memset(mem.ptr, 0, l.sqesSize + l.ringsSize);
+    r = setupRing(uring, entries, params, mem[0 .. l.sqesSize],
+        mem[l.sqesSize .. l.sqesSize + l.ringsSize]);
+    return r < 0 ? r : cast(int)(l.sqesSize + l.ringsSize);
+}
+
+/**
+ * Same as above with separate regions for the SQE array (`sqes`, `sq_off.user_addr`) and the
+ * SQ and CQ rings (`rings`, `cq_off.user_addr`). Each must be page aligned and at least as
+ * long as its size from `ringMemSize(entries, params, sqesSize, ringsSize)`.
+ *
+ * Returns: On success 0, `-errno` otherwise (`-EINVAL` also for overlapping regions).
+ */
+int setupMem(ref Uring uring, uint entries, ref const SetupParameters params,
+    void[] sqes, void[] rings) @system
+{
+    assert(uring.payload is null, "Uring is already initialized");
+    RingMemLayout l;
+    auto r = ringMemLayout(entries, params, l);
+    if (r < 0) return r;
+    r = checkRingMem(sqes, l.sqesSize);
+    if (r == 0) r = checkRingMem(rings, l.ringsSize);
+    if (r < 0) return r;
+    if (sqes.ptr < rings.ptr + l.ringsSize && rings.ptr < sqes.ptr + l.sqesSize) return -EINVAL;
+
+    memset(sqes.ptr, 0, l.sqesSize);
+    memset(rings.ptr, 0, l.ringsSize);
+    return setupRing(uring, entries, params, sqes[0 .. l.sqesSize], rings[0 .. l.ringsSize]);
+}
+
+/**
+ * Number of bytes the one buffer `setupMem` needs (and returns) for these entries and setup
+ * parameters (flags and, with `SetupFlags.CQSIZE`, `cq_entries`), 0 when the entries or the
+ * flags that decide the size are invalid (other combinations the kernel refuses still get a
+ * size). `sqesSize` and `ringsSize` are its two page rounded parts, the sizes of the regions
+ * of the two region `setupMem`.
+ *
+ * Asks the running kernel for the size of the rings header where it can tell
+ * (`IO_URING_QUERY_SCQ`, Linux 6.19).
+ *
+ * C API: like `io_uring_memory_size_params` / `io_uring_memory_size` (liburing), but sized as
+ * the kernel's `rings_size()`
+ */
+size_t ringMemSize(uint entries, ref const SetupParameters params) @safe
+{
+    size_t sqesSize, ringsSize;
+    return ringMemSize(entries, params, sqesSize, ringsSize);
+}
+
+/// ditto
+size_t ringMemSize(uint entries, ref const SetupParameters params,
+    out size_t sqesSize, out size_t ringsSize) @safe
+{
+    RingMemLayout l;
+    if (ringMemLayout(entries, params, l) < 0) return 0;
+    sqesSize = l.sqesSize;
+    ringsSize = l.ringsSize;
+    return l.sqesSize + l.ringsSize;
+}
+
+/// ditto
+size_t ringMemSize(uint entries, SetupFlags flags = SetupFlags.NONE) @safe
+{
+    SetupParameters params;
+    params.flags = flags;
+    return ringMemSize(entries, params);
+}
+
+// Shared by `setup` and `setupMem`: `sqes` and `rings` are the caller's memory (checked and
+// zeroed) of a NO_MMAP ring, null otherwise.
+private int setupRing(ref Uring uring, uint entries, ref const SetupParameters params,
+    void[] sqes, void[] rings) @system
+{
+    uring.payload = cast(UringDesc*)calloc(1, UringDesc.sizeof);
     if (uring.payload is null) return -errno;
 
     uring.payload.fd = -1; // nothing to close until io_uring_setup succeeds
     uring.payload.enterFd = -1;
     uring.payload.params = params;
     uring.payload.refs = 1;
+    if (rings.ptr !is null)
+    {
+        uring.payload.appMem = true;
+        uring.payload.params.flags |= SetupFlags.NO_MMAP;
+        uring.payload.params.sq_off.user_addr = cast(size_t)sqes.ptr;
+        uring.payload.params.cq_off.user_addr = cast(size_t)rings.ptr;
+    }
     auto r = io_uring_setup(entries, uring.payload.params);
     if (r < 0)
     {
@@ -78,7 +209,11 @@ int setup(ref Uring uring, uint entries, ref const SetupParameters params) @safe
     uring.payload.fd = r;
     uring.payload.enterFd = r; // until/unless registerRingFd() swaps in a registered index
 
-    r = uring.payload.mapRings();
+    // the layout the kernel uses must fit the caller's memory before anything touches it
+    if (rings.ptr !is null && !ringMemFits(uring.payload.params, sqes, rings))
+        r = -ENOMEM;
+    else
+        r = uring.payload.mapRings();
     if (r < 0)
     {
         dispose(uring);
@@ -1171,14 +1306,16 @@ struct Uring
     /**
      * Resize the SQ / CQ of this ring in-place. `newParams.sq_entries` / `cq_entries` set
      * the new sizes; the kernel preserves in-flight requests across the resize. Internally
-     * unmaps and re-mmaps the rings to point at the kernel's new regions. Fails (with
-     * `-EINVAL`) on rings created with `IORING_SETUP_NO_MMAP`.
+     * unmaps and re-mmaps the rings to point at the kernel's new regions. Returns `-EINVAL`
+     * on rings set up with `setupMem` (`IORING_SETUP_NO_MMAP`): the kernel would need new
+     * caller memory for them, which this wrapper doesn't take.
      *
      * Note: Available from Linux 6.13
      */
     int resizeRings(ref SetupParameters newParams) @trusted
     in (payload !is null, "Uring hasn't been initialized yet")
     {
+        if (payload.appMem) return -EINVAL;
         immutable r = io_uring_register(payload.fd, RegisterOpCode.REGISTER_RESIZE_RINGS, &newParams, 1);
         if (_expect(r < 0, false)) return -errno;
 
@@ -3077,13 +3214,17 @@ struct UringDesc
     CompletionQueue cq;
 
     iovec[] regBuffers;
+    bool appMem;        // NO_MMAP: rings and SQEs are in the caller's memory, never unmapped here
 
     ~this() @trusted
     {
         if (regBuffers) free(cast(void*)&regBuffers[0]);
-        if (sq.ring) munmap(sq.ring, sq.ringSize);
-        if (sq.sqesPtr) munmap(sq.sqesPtr, sq.entries * sq.stride);
-        if (cq.ring && cq.ring != sq.ring) munmap(cq.ring, cq.ringSize);
+        if (!appMem)
+        {
+            if (sq.ring) munmap(sq.ring, sq.ringSize);
+            if (sq.sqesPtr) munmap(sq.sqesPtr, sq.entries * sq.stride);
+            if (cq.ring && cq.ring != sq.ring) munmap(cq.ring, cq.ringSize);
+        }
         if (fd >= 0) close(fd);
     }
 
@@ -3103,10 +3244,13 @@ struct UringDesc
             cq.ringSize = sq.ringSize;
         }
 
-        sq.ring = mmap(null, sq.ringSize,
-            PROT_READ | PROT_WRITE, MAP_SHARED | MAP_POPULATE,
-            fd, SetupParameters.SUBMISSION_QUEUE_RING_OFFSET
-        );
+        if (appMem) // the rings (SQ and CQ) are in one region of the caller's memory
+            sq.ring = cast(void*)cast(size_t)params.cq_off.user_addr;
+        else
+            sq.ring = mmap(null, sq.ringSize,
+                PROT_READ | PROT_WRITE, MAP_SHARED | MAP_POPULATE,
+                fd, SetupParameters.SUBMISSION_QUEUE_RING_OFFSET
+            );
 
         if (sq.ring == MAP_FAILED)
         {
@@ -3114,7 +3258,7 @@ struct UringDesc
             return -errno;
         }
 
-        if (params.features & SetupFeatures.SINGLE_MMAP)
+        if (appMem || (params.features & SetupFeatures.SINGLE_MMAP))
             cq.ring = sq.ring;
         else
         {
@@ -3158,7 +3302,7 @@ struct UringDesc
         sq.rewind = (params.flags & SetupFlags.SQ_REWIND) != 0;
         sq.sqeMixed = (params.flags & SetupFlags.SQE_MIXED) != 0;
 
-        auto psqes = mmap(
+        auto psqes = appMem ? cast(void*)cast(size_t)params.sq_off.user_addr : mmap(
             null, cast(size_t)entries * sq.stride,
             PROT_READ | PROT_WRITE, MAP_SHARED | MAP_POPULATE,
             fd, SetupParameters.SUBMISSION_QUEUE_ENTRIES_OFFSET
@@ -3510,6 +3654,111 @@ private size_t roundUpToPage(size_t value, size_t pageSize) @safe pure nothrow @
 {
     if (pageSize == 0 || value > size_t.max - (pageSize - 1)) return 0;
     return ((value + pageSize - 1) / pageSize) * pageSize;
+}
+
+// Page rounded sizes of the regions of a NO_MMAP ring.
+private struct RingMemLayout
+{
+    size_t sqesSize;    // SQE array
+    size_t ringsSize;   // rings header, CQEs and the SQ index array
+}
+
+// Entries normalised and region sizes computed as the kernel's io_uring_create() and
+// rings_size() do; the rings header size and alignment from IO_URING_QUERY_SCQ when the
+// kernel answers it (Linux 6.19), else the 64 / 64 of all kernels before.
+private int ringMemLayout(uint entries, ref const SetupParameters params, out RingMemLayout l)
+    @trusted nothrow @nogc
+{
+    enum uint maxEntries = 32_768;              // IORING_MAX_ENTRIES
+    enum uint maxCqEntries = 2 * maxEntries;    // IORING_MAX_CQ_ENTRIES
+
+    static uint roundUpPow2(uint v) @safe pure nothrow @nogc
+    {
+        uint p = 1;
+        while (p < v) p <<= 1;
+        return p;
+    }
+
+    immutable flags = params.flags;
+    immutable pageSize = systemPageSize();
+    if (pageSize == 0 || (flags & SetupFlags.REGISTERED_FD_ONLY) || entries == 0) return -EINVAL;
+    if (entries > maxEntries)
+    {
+        if (!(flags & SetupFlags.CLAMP)) return -EINVAL;
+        entries = maxEntries;
+    }
+    immutable sq = roundUpPow2(entries);
+    uint cq = 2 * sq;
+    if (flags & SetupFlags.CQSIZE)
+    {
+        cq = params.cq_entries;
+        if (cq == 0) return -EINVAL;
+        if (cq > maxCqEntries)
+        {
+            if (!(flags & SetupFlags.CLAMP)) return -EINVAL;
+            cq = maxCqEntries;
+        }
+        cq = roundUpPow2(cq);
+        if (cq < sq) return -EINVAL;
+    }
+    if (((flags & SetupFlags.SQE_MIXED) && sq < 2) || ((flags & SetupFlags.CQE_MIXED) && cq < 2))
+        return -EOVERFLOW;
+
+    size_t hdrSize = 64, hdrAlign = 64;
+    io_uring_query_scq scq;
+    io_uring_query_hdr query;
+    query.query_data = cast(ulong)cast(void*)&scq;
+    query.query_op = IO_URING_QUERY_SCQ;
+    query.size = scq.sizeof;
+    if (Uring.registerQuery(query) == 0 && query.result == 0 && scq.hdr_size > 0
+        && scq.hdr_size < pageSize && scq.hdr_alignment > 0
+        && (scq.hdr_alignment & (scq.hdr_alignment - 1)) == 0 && scq.hdr_alignment < pageSize)
+    {
+        hdrSize = cast(size_t)scq.hdr_size;
+        hdrAlign = cast(size_t)scq.hdr_alignment;
+    }
+
+    size_t rings = hdrSize + cast(size_t)cq * CompletionEntry.sizeof;
+    if (flags & SetupFlags.CQE32) rings *= 2; // the kernel doubles the header too
+    rings = (rings + hdrAlign - 1) & ~(hdrAlign - 1);
+    if (!(flags & SetupFlags.NO_SQARRAY)) rings += cast(size_t)sq * uint.sizeof;
+
+    l.sqesSize = roundUpToPage(cast(size_t)sq * ((flags & SetupFlags.SQE128) ? 128 : 64), pageSize);
+    l.ringsSize = roundUpToPage(rings, pageSize);
+    return 0;
+}
+
+// Checks a region of caller memory for a NO_MMAP ring.
+private int checkRingMem(const(void)[] region, size_t size) @trusted nothrow @nogc
+{
+    if (region.ptr is null) return -EFAULT;
+    if (cast(size_t)region.ptr % systemPageSize() != 0) return -EINVAL;
+    if (region.length < size) return -ENOMEM;
+    return 0;
+}
+
+// Does the layout the kernel reported for a NO_MMAP ring fit the caller's regions?
+private bool ringMemFits(ref const SetupParameters p, const(void)[] sqes, const(void)[] rings)
+    @trusted pure nothrow @nogc
+{
+    immutable sqesLen = sqes.length, ringsLen = rings.length;
+    // mapRings takes the addresses from the params: they must be the checked regions
+    if (p.sq_off.user_addr != cast(size_t)sqes.ptr || p.cq_off.user_addr != cast(size_t)rings.ptr)
+        return false;
+    immutable sqeSize = (p.flags & SetupFlags.SQE128) ? 128 : 64;
+    immutable cqeSize = (p.flags & SetupFlags.CQE32) ? 32 : 16;
+    if (cast(size_t)p.sq_entries * sqeSize > sqesLen) return false;
+    if (p.cq_off.cqes + cast(size_t)p.cq_entries * cqeSize > ringsLen) return false;
+    if (!(p.flags & SetupFlags.NO_SQARRAY)
+        && p.sq_off.array + cast(size_t)p.sq_entries * uint.sizeof > ringsLen) return false;
+    immutable uint[12] header = [p.sq_off.head, p.sq_off.tail, p.sq_off.ring_mask,
+        p.sq_off.ring_entries, cast(uint)p.sq_off.flags, p.sq_off.dropped, p.cq_off.head, p.cq_off.tail,
+        p.cq_off.ring_mask, p.cq_off.ring_entries, p.cq_off.overflow, cast(uint)p.cq_off.flags];
+    foreach (off; header)
+    {
+        if (off + cast(size_t)uint.sizeof > ringsLen) return false;
+    }
+    return true;
 }
 
 // Full (store -> load) memory barrier, `smp_mb()`.

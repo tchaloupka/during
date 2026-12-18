@@ -1257,7 +1257,8 @@ enum SetupFlags : uint
      *
      * Application provides the memory backing the SQ / CQ / SQE rings; the kernel does not
      * allocate or mmap them. The application passes the pointers via `SetupParameters` and
-     * is responsible for keeping the memory mapped and aligned. Disables `resizeRings`.
+     * is responsible for keeping the memory mapped and aligned. Set by `setupMem` (`setup`
+     * rejects it). Disables `resizeRings`.
      */
     NO_MMAP = 1U << 14,
 

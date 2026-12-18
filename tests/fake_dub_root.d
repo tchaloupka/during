@@ -16,6 +16,7 @@ version (test_root)
     static import tests.futex;
     static import tests.helpers;
     static import tests.msg;
+    static import tests.no_mmap;
     static import tests.pipe;
     static import tests.poll;
     static import tests.register;
@@ -40,6 +41,7 @@ version (test_root)
         tests.futex,
         tests.helpers,
         tests.msg,
+        tests.no_mmap,
         tests.pipe,
         tests.poll,
         tests.register,
