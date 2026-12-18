@@ -982,7 +982,8 @@ struct Uring
     int registerIOWQAffinity(cpu_set_t[] cpus) @trusted
     in (cpus.length)
     {
-        immutable r = io_uring_register(payload.fd, RegisterOpCode.REGISTER_IOWQ_AFF, cpus.ptr, cast(uint)cpus.length);
+        immutable r = io_uring_register(payload.fd, RegisterOpCode.REGISTER_IOWQ_AFF, cpus.ptr,
+            cast(uint)(cpus.length * cpu_set_t.sizeof)); // size of the mask in bytes
         if (_expect(r < 0, false)) return -errno;
         return 0;
     }
@@ -1049,7 +1050,7 @@ struct Uring
         io_uring_file_index_range range;
         range.off = off;
         range.len = len;
-        immutable r = io_uring_register(payload.fd, RegisterOpCode.REGISTER_FILE_ALLOC_RANGE, &range, 1);
+        immutable r = io_uring_register(payload.fd, RegisterOpCode.REGISTER_FILE_ALLOC_RANGE, &range, 0);
         if (_expect(r < 0, false)) return -errno;
         return 0;
     }
@@ -1108,7 +1109,7 @@ struct Uring
     {
         io_uring_clock_register reg;
         reg.clockid = clockid;
-        immutable r = io_uring_register(payload.fd, RegisterOpCode.REGISTER_CLOCK, &reg, 1);
+        immutable r = io_uring_register(payload.fd, RegisterOpCode.REGISTER_CLOCK, &reg, 0);
         if (_expect(r < 0, false)) return -errno;
         return 0;
     }

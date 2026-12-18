@@ -21,13 +21,11 @@ unittest
     assert(res >= 0);
 
     // CLOCK_MONOTONIC is the default for io_uring timeouts — re-registering it is a no-op.
-    auto rr = io.registerClock(CLOCK_MONOTONIC);
-    if (rr == -EINVAL || rr == -EOPNOTSUPP) return;
-    assert(rr == 0, "registerClock(CLOCK_MONOTONIC)");
+    assert(io.registerClock(CLOCK_MONOTONIC) == 0, "registerClock(CLOCK_MONOTONIC)");
 
-    // CLOCK_BOOTTIME is the other clock the kernel definitely accepts.
-    auto rr2 = io.registerClock(CLOCK_BOOTTIME);
-    assert(rr2 == 0 || rr2 == -EINVAL, "registerClock(CLOCK_BOOTTIME)");
+    // CLOCK_BOOTTIME is the other clock the kernel accepts.
+    assert(io.registerClock(CLOCK_BOOTTIME) == 0, "registerClock(CLOCK_BOOTTIME)");
+    assert(io.registerClock(0) == -EINVAL, "registerClock(CLOCK_REALTIME)");
 }
 
 // Stub-coverage of the wait-arg registration path. The actual kernel rejects this until
