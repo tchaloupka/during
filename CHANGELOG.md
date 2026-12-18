@@ -22,6 +22,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- "From Linux" notes of about 70 definitions and helpers (mostly those added in 0.6.0 for
+  Linux 6.0 and newer) corrected to the first release whose uapi headers have the symbol;
+  each was checked in the headers of the neighbouring release tags. Comments only.
+
+## [0.7.1] - 2026-12-18
+
+### Fixed
+
 - `SQPOLL`: `submit`, `submitAndWait` and `submitAndWaitReg` read `IORING_SQ_NEED_WAKEUP`
   without a full memory barrier after the SQ tail store, so a wakeup of the kernel thread
   could be lost: the submitted requests stayed in the ring until the next submit and a
@@ -37,9 +45,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   `io_uring_getevents_arg` and `io_uring_reg_wait`).
 - `io_uring_enter` with a `null` `io_uring_getevents_arg` set `IORING_ENTER_EXT_ARG` and
   failed with `-EFAULT`; it is a wait without arguments now.
-- "From Linux" notes of about 70 definitions and helpers (mostly those added in 0.6.0 for
-  Linux 6.0 and newer) corrected to the first release whose uapi headers have the symbol;
-  each was checked in the headers of the neighbouring release tags. Comments only.
 - `prepOpenatDirect`, `prepOpenat2Direct` and `prepAcceptDirect` with
   `IORING_FILE_INDEX_ALLOC`: the index overflowed to 0, so the request silently became a
   non-direct one returning a regular file descriptor.
@@ -80,7 +85,8 @@ Brings the uapi mirror up to Linux 7.3.
 - The `registerWaitReg` non-page-aligned test no longer depends on where a stack array
   happens to land.
 
-[Unreleased]: https://github.com/tchaloupka/during/compare/v0.7.0...HEAD
+[Unreleased]: https://github.com/tchaloupka/during/compare/v0.7.1...HEAD
+[0.7.1]: https://github.com/tchaloupka/during/compare/v0.7.0...v0.7.1
 [0.7.0]: https://github.com/tchaloupka/during/compare/v0.6.0...v0.7.0
 
 ## [0.6.0] - 2026-10-09
