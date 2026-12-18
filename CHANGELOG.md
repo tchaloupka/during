@@ -36,7 +36,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
-- The tests did not compile on AArch64: `SYS_uname` had no number for it.
+- The tests did not compile on AArch64 (`SYS_uname` had no number for it) and two of them
+  assumed 4K pages and a kernel newer than 6.18; CI builds and tests on AArch64 too.
 - `Probe.error` was always `-1` when the probe failed; it is the `-errno` of the call now.
 - A ring registered with `registerRingFd` and never unregistered stayed alive after its last
   `Uring` copy was gone, and its index stayed taken (`-EBUSY` once the thread's 16 are used

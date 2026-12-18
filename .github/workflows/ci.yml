@@ -12,13 +12,19 @@ on:
 
 jobs:
   build:
-    name: "Build and test on ${{ matrix.dc }}"
+    name: "Build and test on ${{ matrix.dc }}${{ matrix.os != 'ubuntu-latest' && format(' ({0})', matrix.os) || '' }}"
     strategy:
       fail-fast: false
       matrix:
         os: [ubuntu-latest]
         # ldc older than 1.41 links libxml2.so.2, which the runner image no longer has
         dc: [dmd-latest, ldc-latest, dmd-2.094.2, ldc-1.41.0, dmd-2.091.1]
+        # AArch64: dmd has no build for it
+        include:
+          - os: ubuntu-24.04-arm
+            dc: ldc-latest
+          - os: ubuntu-24.04-arm
+            dc: ldc-1.41.0
     runs-on: ${{ matrix.os }}
     steps:
     - uses: actions/checkout@v3
