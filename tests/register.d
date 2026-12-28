@@ -470,7 +470,7 @@ unittest
     Uring io;
     assert(io.setup(4) >= 0, "Error initializing IO");
     if (io.params.features & SetupFeatures.REGBUF_TYPES) return;
-    if (sparseBufferTable(io, 2) < 0) return; // no sparse buffer tables (before Linux 5.19)
+    if (io.registerBuffersSparse(2) < 0) return; // no sparse buffer tables (before Linux 5.19)
 
     ubyte[4096] buf;
     io_uring_regbuf_desc[2] descs;
@@ -490,7 +490,7 @@ unittest
     descs[0] = uaddrDesc(buf[]);
     assert(io.registerBuffersUpdate(0, descs[]) == -ENXIO, "no buffer table");
 
-    assert(sparseBufferTable(io, 4) == 0, "sparse buffer table");
+    assert(io.registerBuffersSparse(4) == 0, "sparse buffer table");
     assert(io.registerBuffersUpdate(1, descs[]) == 2, "update of slots 1 and 2");
 
     auto fname = getTestFileName!"buffers_update_test";
@@ -523,7 +523,7 @@ unittest
     Uring io;
     assert(io.setup(4) >= 0, "Error initializing IO");
     if (!(io.params.features & SetupFeatures.REGBUF_TYPES)) return;
-    assert(sparseBufferTable(io, 2) == 0, "sparse buffer table");
+    assert(io.registerBuffersSparse(2) == 0, "sparse buffer table");
 
     ubyte[4096] buf;
     io_uring_regbuf_desc[1] desc;
@@ -587,7 +587,7 @@ unittest
 {
     Uring io;
     assert(io.setup(4) >= 0, "Error initializing IO");
-    if (sparseBufferTable(io, 2) < 0) return; // no sparse buffer tables (before Linux 5.19)
+    if (io.registerBuffersSparse(2) < 0) return; // no sparse buffer tables (before Linux 5.19)
 
     ubyte[4096] buf;
     assert(io.registerBuffers(buf[]) == -EBUSY, "there is a table already");
@@ -674,6 +674,84 @@ unittest
     assert(io.registerBuffers(buf[]) == -EBUSY, "the table is still there");
 }
 
+@("registerBuffersSparse")
+unittest
+{
+    if (!checkKernelVersion(5, 19)) return; // IORING_RSRC_REGISTER_SPARSE
+
+    Uring io;
+    assert(io.setup(4) >= 0, "Error initializing IO");
+    immutable fd = payloadFile();
+    scope (exit) close(fd);
+
+    () @safe {
+        assert(io.registerBuffersSparse(0) == -EINVAL, "no slots");
+        assert(io.registerBuffersSparse(2) == 0);
+        assert(io.registerBuffersSparse(2) == -EBUSY, "there is a table already");
+    }();
+
+    ubyte[4096] buf;
+    assert(readFixed(io, fd, buf[0..payload.length], 1) == -EFAULT, "slot 1 is empty");
+
+    iovec[1] iov;
+    iov[0].iov_base = &buf[0];
+    iov[0].iov_len = buf.length;
+    ulong[1] tags;
+    assert(io.registerRsrcUpdate(RegisterOpCode.REGISTER_BUFFERS_UPDATE, 1, iov[], tags[]) == 1);
+    assert(readFixed(io, fd, buf[0..payload.length], 1) == payload.length, "read into slot 1");
+    assert(buf[0..payload.length] == payload[]);
+
+    assert(io.unregisterBuffers() == 0);
+    assert(io.registerBuffersSparse(1) == 0, "a new table");
+}
+
+@("registerFilesSparse")
+unittest
+{
+    if (!checkKernelVersion(5, 19)) return; // IORING_RSRC_REGISTER_SPARSE
+
+    Uring io;
+    assert(io.setup(4) >= 0, "Error initializing IO");
+    immutable fd = payloadFile();
+    scope (exit) close(fd);
+
+    () @safe {
+        assert(io.registerFilesSparse(0) == -EINVAL, "no slots");
+        assert(io.registerFilesSparse(2) == 0);
+        assert(io.registerFilesSparse(2) == -EBUSY, "there is a table already");
+    }();
+
+    // a read from the fixed file in slot 1
+    static int readSlot(ref Uring io, ubyte[] buf)
+    {
+        iovec v;
+        v.iov_base = cast(void*)&buf[0];
+        v.iov_len = buf.length;
+        io.putWith!((ref SubmissionEntry e, ref iovec v)
+            {
+                e.prepReadv(1, v, 0);
+                e.flags = SubmissionEntryFlags.FIXED_FILE;
+            })(v);
+        assert(io.submit(1) == 1);
+        assert(io.wait(1) >= 0);
+        immutable res = io.front.res;
+        io.popFront();
+        return res;
+    }
+
+    ubyte[16] buf;
+    assert(readSlot(io, buf[]) == -EBADF, "slot 1 is empty");
+
+    int[1] fds;
+    fds[0] = fd;
+    assert(io.registerFilesUpdate(1, fds[]) == 1);
+    assert(readSlot(io, buf[]) == payload.length, "read from slot 1");
+    assert(buf[] == payload[]);
+
+    assert(io.unregisterFiles() == 0);
+    assert(io.registerFilesSparse(1) == 0, "a new table");
+}
+
 @("SQE attribute fields overlay addr3")
 unittest
 {
@@ -687,16 +765,6 @@ unittest
 }
 
 private:
-
-// `IORING_REGISTER_BUFFERS2` with `IORING_RSRC_REGISTER_SPARSE`, which `registerRsrc` can't ask for
-int sparseBufferTable(ref Uring io, uint nr)
-{
-    io_uring_rsrc_register reg;
-    reg.nr = nr;
-    reg.flags = IORING_RSRC_REGISTER_SPARSE;
-    return syscall(SYS_io_uring_register, io.fd, cast(uint)RegisterOpCode.REGISTER_BUFFERS2,
-        &reg, cast(uint)reg.sizeof);
-}
 
 io_uring_regbuf_desc uaddrDesc(ubyte[] buf)
 {
