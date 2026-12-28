@@ -760,69 +760,62 @@ struct Uring
      * Params:
      *   buffer = Buffers to be registered
      *
-     * Returns: On success, returns 0. On error, `-errno` is returned.
+     * The buffers must stay valid as long as they are registered; the slices themselves aren't
+     * needed after the call.
+     *
+     * Returns: On success, returns 0. On error, `-errno` is returned: `-EBUSY` when the ring has
+     *          a buffer table already, however it was made.
+     *
+     * Note: On Linux before 5.13 the call waits for the requests in flight on the ring.
      */
-    int registerBuffers(T)(T buffers)
+    int registerBuffers(T)(T buffers) @system
         if (is(T == ubyte[]) || is(T == ubyte[][])) // TODO: something else?
     in (payload !is null, "Uring hasn't been initialized yet")
     in (buffers.length, "Empty buffer")
     {
-        if (payload.regBuffers !is null)
-            return -EBUSY; // buffers were already registered
-
+        // the kernel copies the iovecs during the call and keeps the table's state itself
         static if (is(T == ubyte[]))
         {
-            auto p = malloc(iovec.sizeof);
-            if (_expect(p is null, false)) return -errno;
-            payload.regBuffers = (cast(iovec*)p)[0..1];
-            payload.regBuffers[0].iov_base = cast(void*)&buffers[0];
-            payload.regBuffers[0].iov_len = buffers.length;
+            iovec iov;
+            iov.iov_base = cast(void*)&buffers[0];
+            iov.iov_len = buffers.length;
+            immutable r = payload.doRegister(RegisterOpCode.REGISTER_BUFFERS, &iov, 1);
         }
         else static if (is(T == ubyte[][]))
         {
             auto p = malloc(buffers.length * iovec.sizeof);
             if (_expect(p is null, false)) return -errno;
-            payload.regBuffers = (cast(iovec*)p)[0..buffers.length];
+            auto iovs = (cast(iovec*)p)[0..buffers.length];
 
             foreach (i, b; buffers)
             {
                 assert(b.length, "Empty buffer");
-                payload.regBuffers[i].iov_base = cast(void*)&b[0];
-                payload.regBuffers[i].iov_len = b.length;
+                iovs[i].iov_base = cast(void*)&b[0];
+                iovs[i].iov_len = b.length;
             }
+            immutable r = payload.doRegister(RegisterOpCode.REGISTER_BUFFERS, p, cast(uint)iovs.length);
+            free(p);
         }
 
-        immutable r = payload.doRegister(
-                RegisterOpCode.REGISTER_BUFFERS,
-                cast(const(void)*)payload.regBuffers.ptr, cast(uint)payload.regBuffers.length
-            );
-
-        if (_expect(r < 0, false))
-        {
-            free(cast(void*)payload.regBuffers.ptr); // nothing registered: allow another try
-            payload.regBuffers = null;
-            return r;
-        }
+        if (_expect(r < 0, false)) return r;
         return 0;
     }
 
     /**
-     * Releases all previously registered buffers associated with the `io_uring` instance.
+     * Releases the buffer table of the `io_uring` instance, whichever call made it
+     * (`registerBuffers`, `registerRsrc`, `cloneBuffers`).
      *
      * An application need not unregister buffers explicitly before shutting down the io_uring instance.
      *
-     * Returns: On success, returns 0. On error, `-errno` is returned.
+     * Returns: On success, returns 0. On error, `-errno` is returned: `-ENXIO` when the ring has
+     *          no buffer table.
+     *
+     * Note: On Linux before 5.13 the call waits for all requests in flight on the ring, before
+     *       6.13 for those that use registered buffers or files.
      */
     int unregisterBuffers() @trusted
     in (payload !is null, "Uring hasn't been initialized yet")
     {
-        if (payload.fd < 0 && !payload.onOwnerThread()) return -EBADF; // keep them for the owner
-        if (payload.regBuffers is null)
-            return -ENXIO; // no buffers were registered
-
-        free(cast(void*)&payload.regBuffers[0]);
-        payload.regBuffers = null;
-
         immutable r = payload.doRegister(RegisterOpCode.UNREGISTER_BUFFERS, null, 0);
         if (_expect(r < 0, false)) return r;
         return 0;
@@ -1143,8 +1136,7 @@ struct Uring
      * (`IO_REGBUF_TYPE_EMPTY`).
      *
      * The buffer table must exist already (`registerBuffers`, or `registerRsrc` with
-     * `REGISTER_BUFFERS2`). A table that wasn't made by `registerBuffers` is released with the
-     * ring, `unregisterBuffers` doesn't know about it.
+     * `REGISTER_BUFFERS2`).
      *
      * In a descriptor, `flags` and the reserved fields must be zero, and so must `dmabuf_fd` and
      * `target_fd` unless it's a dma-buf. `uaddr` and `size` are only for user memory and must be
@@ -3316,7 +3308,6 @@ struct UringDesc
     SubmissionQueue sq;
     CompletionQueue cq;
 
-    iovec[] regBuffers;
     bool appMem;        // NO_MMAP: rings and SQEs are in the caller's memory, never unmapped here
 
     ~this() @trusted
@@ -3330,7 +3321,6 @@ struct UringDesc
             up.offset = cast(uint)enterFd;
             doRegister(RegisterOpCode.UNREGISTER_RING_FDS, &up, 1);
         }
-        if (regBuffers) free(cast(void*)&regBuffers[0]);
         if (!appMem)
         {
             if (sq.ring) munmap(sq.ring, sq.ringSize);

@@ -558,6 +558,122 @@ unittest
     assert(io.unregisterBuffers() == 0);
 }
 
+// `unregisterBuffers` releases the buffer table however it was made, and the kernel is the one
+// to say whether there is one.
+@("unregisterBuffers: table of registerRsrc")
+unittest
+{
+    Uring io;
+    assert(io.setup(4) >= 0, "Error initializing IO");
+    assert(io.unregisterBuffers() == -ENXIO, "no table yet");
+    if (!checkKernelVersion(5, 13)) return; // IORING_REGISTER_BUFFERS2
+
+    ubyte[4096] buf;
+    iovec[1] iov;
+    iov[0].iov_base = &buf[0];
+    iov[0].iov_len = buf.length;
+    ulong[1] tags;
+    assert(io.registerRsrc(RegisterOpCode.REGISTER_BUFFERS2, iov[], tags[]) == 0, "registerRsrc");
+
+    assert(io.registerBuffers(buf[]) == -EBUSY, "there is a table already");
+    assert(io.unregisterBuffers() == 0);
+    assert(io.unregisterBuffers() == -ENXIO, "nothing left");
+    assert(io.registerBuffers(buf[]) == 0, "a new table");
+    assert(io.unregisterBuffers() == 0);
+}
+
+@("unregisterBuffers: sparse table")
+unittest
+{
+    Uring io;
+    assert(io.setup(4) >= 0, "Error initializing IO");
+    if (sparseBufferTable(io, 2) < 0) return; // no sparse buffer tables (before Linux 5.19)
+
+    ubyte[4096] buf;
+    assert(io.registerBuffers(buf[]) == -EBUSY, "there is a table already");
+    assert(io.unregisterBuffers() == 0);
+    assert(io.registerBuffers(buf[]) == 0, "a new table");
+}
+
+@("unregisterBuffers: cloned table")
+unittest
+{
+    if (!checkKernelVersion(6, 12)) return; // IORING_REGISTER_CLONE_BUFFERS
+
+    Uring src, dst;
+    assert(src.setup(4) >= 0 && dst.setup(4) >= 0, "Error initializing IO");
+
+    ubyte[4096] buf;
+    assert(src.registerBuffers(buf[]) == 0);
+    immutable cr = dst.cloneBuffers(src);
+    if (cr == -EINVAL || cr == -EOPNOTSUPP) return; // kernel without clone_buffers
+    assert(cr == 0, "cloneBuffers");
+    assert(dst.unregisterBuffers() == 0, "the clone");
+
+    // the source keeps its table
+    immutable fd = payloadFile();
+    scope (exit) close(fd);
+    assert(readFixed(src, fd, buf[0..payload.length], 0) == payload.length);
+    assert(buf[0..payload.length] == payload[]);
+    assert(src.unregisterBuffers() == 0);
+}
+
+@("registerBuffers: second registration and the caller's arrays")
+unittest
+{
+    Uring io;
+    assert(io.setup(4) >= 0, "Error initializing IO");
+    immutable fd = payloadFile();
+    scope (exit) close(fd);
+
+    ubyte[4096] a, b;
+    ubyte[][2] bufs = [a[], b[]];
+    assert(io.registerBuffers(bufs[]) == 0);
+    assert(io.registerBuffers(bufs[]) == -EBUSY);
+    assert(io.registerBuffers(a[]) == -EBUSY);
+
+    // the table is the first one and needs neither the slices nor anything else of the caller
+    bufs[0] = null;
+    bufs[1] = null;
+    assert(readFixed(io, fd, b[0..payload.length], 1) == payload.length);
+    assert(b[0..payload.length] == payload[]);
+
+    assert(io.unregisterBuffers() == 0);
+    assert(io.registerBuffers(a[]) == 0);
+    assert(io.registerBuffers(a[]) == -EBUSY);
+    assert(readFixed(io, fd, a[0..payload.length], 0) == payload.length);
+    assert(io.unregisterBuffers() == 0);
+    assert(io.unregisterBuffers() == -ENXIO);
+
+    // the buffers must outlive the call, which nothing checks
+    static assert(!__traits(compiles, () @safe { Uring u; ubyte[] x; u.registerBuffers(x); }));
+    static assert(!__traits(compiles, () @safe { Uring u; ubyte[][] x; u.registerBuffers(x); }));
+    static assert(__traits(compiles, () @system { Uring u; ubyte[] x; u.registerBuffers(x); }));
+    static assert(__traits(compiles, () @system { Uring u; ubyte[][] x; u.registerBuffers(x); }));
+}
+
+// A failed `unregisterBuffers` leaves the table registered and says the same the next time.
+@("unregisterBuffers: refused by restrictions")
+unittest
+{
+    if (!checkKernelVersion(5, 10)) return; // IORING_REGISTER_RESTRICTIONS
+
+    Uring io;
+    assert(io.setup(4, SetupFlags.R_DISABLED) >= 0, "Error initializing IO");
+    ubyte[4096] buf;
+    assert(io.registerBuffers(buf[]) == 0);
+
+    io_uring_restriction res;
+    res.opcode = RestrictionOp.IORING_RESTRICTION_REGISTER_OP;
+    res.register_op = RegisterOpCode.REGISTER_BUFFERS; // and nothing else
+    assert(io.registerRestrictions(res) == 0, "registerRestrictions");
+    assert(io.enableRings() == 0, "enableRings");
+
+    assert(io.unregisterBuffers() == -EACCES);
+    assert(io.unregisterBuffers() == -EACCES);
+    assert(io.registerBuffers(buf[]) == -EBUSY, "the table is still there");
+}
+
 @("SQE attribute fields overlay addr3")
 unittest
 {
@@ -589,6 +705,19 @@ io_uring_regbuf_desc uaddrDesc(ubyte[] buf)
     desc.uaddr = cast(ulong)cast(void*)buf.ptr;
     desc.size = buf.length;
     return desc;
+}
+
+immutable ubyte[16] payload = [1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16];
+
+// an open file holding `payload`, already unlinked
+int payloadFile()
+{
+    auto fname = getTestFileName!"buffers_test";
+    immutable fd = open(&fname[0], O_CREAT | O_RDWR, 0x1a4);
+    assert(fd >= 0);
+    unlink(&fname[0]);
+    assert(write(fd, &payload[0], payload.length) == payload.length);
+    return fd;
 }
 
 // result of a `READ_FIXED` from the start of the file
