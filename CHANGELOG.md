@@ -16,6 +16,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   (was a private reserved field) with `IORING_RSRC_UPDATE_EXTENDED`, `io_uring_regbuf_desc` and
   `IO_REGBUF_TYPE_EMPTY`, `IO_REGBUF_TYPE_UADDR`, `IO_REGBUF_TYPE_DMABUF`.
 
+### Fixed
+
+- `unregisterBuffers` releases the ring's buffer table however it was made. It used to return
+  `-ENXIO` without asking the kernel for a table made by `registerRsrc` or `cloneBuffers`, and
+  after an `unregisterBuffers` that failed (for example `-EACCES` with restrictions) although
+  the buffers stayed registered.
+
+### Changed
+
+- `Uring` no longer tracks buffer registration, the kernel answers: `registerBuffers` and
+  `unregisterBuffers` return its error where they used to return `-EBUSY` or `-ENXIO` before
+  the call (`-EACCES` on a ring whose restrictions forbid the call, `-EBADF` for
+  `registerBuffers` on another thread than the owner of a `REGISTERED_FD_ONLY` ring), and on
+  Linux before 5.13 both wait for the requests in flight even when they then fail (before 6.13
+  `unregisterBuffers` waits for those using registered buffers or files).
+  `registerBuffers` doesn't keep an allocation for the time of the registration.
+
 ## [0.8.1] - 2026-12-18
 
 ### Fixed
