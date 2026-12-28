@@ -16,6 +16,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- `registerBuffersSparse` and `registerFilesSparse` (`IORING_RSRC_REGISTER_SPARSE`, Linux 5.19;
+  liburing's `io_uring_register_buffers_sparse` and `io_uring_register_files_sparse`): a
+  buffer or file table of empty slots to be filled later.
 - `registerBuffersUpdate` (`IORING_RSRC_UPDATE_EXTENDED`, Linux 7.4): updates registered buffers
   with `io_uring_regbuf_desc` descriptors (user memory, dma-buf, or an empty slot), with or
   without tags.

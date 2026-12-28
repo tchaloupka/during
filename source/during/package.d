@@ -1062,6 +1062,56 @@ struct Uring
     }
 
     /**
+     * Registers a sparse buffer table: `nr` empty slots to be filled later by
+     * `registerRsrcUpdate` (`REGISTER_BUFFERS_UPDATE`) or `registerBuffersUpdate`. liburing's
+     * `io_uring_register_buffers_sparse`.
+     *
+     * Params: nr = number of slots, at most 16384
+     *
+     * Returns: On success, returns 0. On error, `-errno` is returned: `-EINVAL` for no or too
+     *          many slots and on kernels that don't know sparse tables, `-EBUSY` when the ring
+     *          has a buffer table already.
+     *
+     * Note: Available from Linux 5.19
+     */
+    int registerBuffersSparse(uint nr) @trusted
+    in (payload !is null, "Uring hasn't been initialized yet")
+    {
+        return registerSparse(RegisterOpCode.REGISTER_BUFFERS2, nr);
+    }
+
+    /**
+     * Registers a sparse file table: `nr` empty slots to be filled later by
+     * `registerFilesUpdate`, `registerRsrcUpdate` (`REGISTER_FILES_UPDATE2`) or by requests
+     * that install direct descriptors. liburing's `io_uring_register_files_sparse`, except that
+     * the limit of open files isn't raised here.
+     *
+     * Params: nr = number of slots, at most 1048576
+     *
+     * Returns: On success, returns 0. On error, `-errno` is returned: `-EINVAL` for no slots
+     *          and on kernels that don't know sparse tables, `-EMFILE` for more slots than the
+     *          limit of open files (`RLIMIT_NOFILE`) allows, `-EBUSY` when the ring has a file
+     *          table already.
+     *
+     * Note: Available from Linux 5.19
+     */
+    int registerFilesSparse(uint nr) @trusted
+    in (payload !is null, "Uring hasn't been initialized yet")
+    {
+        return registerSparse(RegisterOpCode.REGISTER_FILES2, nr);
+    }
+
+    private int registerSparse(RegisterOpCode type, uint nr) @trusted
+    {
+        io_uring_rsrc_register reg;
+        reg.nr = nr;
+        reg.flags = IORING_RSRC_REGISTER_SPARSE;
+        immutable r = payload.doRegister(type, &reg, reg.sizeof);
+        if (_expect(r < 0, false)) return r;
+        return 0;
+    }
+
+    /**
      * Generic means to register resources.
      *
      * Note: Available from Linux 5.13

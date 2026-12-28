@@ -1956,8 +1956,9 @@ static assert(io_timespec.sizeof == 16);
 /// Indicating that OP is supported by the kernel
 enum IO_URING_OP_SUPPORTED = 1U << 0;
 
-/*
- * Register a fully sparse file space, rather than pass in an array of all -1 file descriptors.
+/**
+ * `io_uring_rsrc_register.flags`: register a fully sparse file or buffer table, rather than
+ * pass in an array of all -1 file descriptors (or empty buffers).
  *
  * Note: Available from Linux 5.19
  */
