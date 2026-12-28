@@ -5,7 +5,10 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/).
 
-## [Unreleased]
+## [0.9.0] - 2026-12-28
+
+Definitions synced with Linux 7.4, sparse buffer and file tables, extended buffer updates,
+and buffer registration that leaves its state to the kernel.
 
 ### Breaking
 
@@ -178,6 +181,7 @@ Brings the uapi mirror up to Linux 7.3.
 - The `registerWaitReg` non-page-aligned test no longer depends on where a stack array
   happens to land.
 
+[0.9.0]: https://github.com/tchaloupka/during/compare/v0.8.1...v0.9.0
 [0.8.1]: https://github.com/tchaloupka/during/compare/v0.8.0...v0.8.1
 [0.8.0]: https://github.com/tchaloupka/during/compare/v0.7.2...v0.8.0
 [0.7.2]: https://github.com/tchaloupka/during/compare/v0.7.1...v0.7.2
