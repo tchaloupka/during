@@ -403,45 +403,101 @@ unittest
     assert(data.sqe_flags & SubmissionEntryFlags.IO_LINK, "sqe_flags");
 }
 
-// Extended buffer update (`IORING_RSRC_UPDATE_EXTENDED`, Linux 7.4): checks `io_uring_regbuf_desc`
-// and `io_uring_rsrc_update2.flags` against the running kernel. Older kernels have a reserved
-// field in place of the flags and must refuse them. No `Uring` helper sets the flags, hence
-// the raw syscalls.
-@("extended buffer update (io_uring_regbuf_desc)")
+// Extended buffer updates (`registerBuffersUpdate`, Linux 7.4). Kernels without
+// `IORING_FEAT_REGBUF_TYPES` have a reserved field in place of `io_uring_rsrc_update2.flags`
+// and must refuse the call.
+@("registerBuffersUpdate: needs IORING_FEAT_REGBUF_TYPES")
 unittest
 {
     Uring io;
     assert(io.setup(4) >= 0, "Error initializing IO");
-
-    io_uring_rsrc_register reg;
-    reg.nr = 2;
-    reg.flags = IORING_RSRC_REGISTER_SPARSE;
-    auto r = () @trusted {
-        return syscall(SYS_io_uring_register, io.fd, cast(uint)RegisterOpCode.REGISTER_BUFFERS2,
-            &reg, cast(uint)reg.sizeof);
-    }();
-    if (r < 0) return; // no sparse buffer tables (before Linux 5.19)
+    if (io.params.features & SetupFeatures.REGBUF_TYPES) return;
+    if (sparseBufferTable(io, 2) < 0) return; // no sparse buffer tables (before Linux 5.19)
 
     ubyte[4096] buf;
     io_uring_regbuf_desc[2] descs;
-    descs[0].type = IO_REGBUF_TYPE_UADDR;
-    descs[0].uaddr = cast(ulong)cast(void*)&buf[0];
-    descs[0].size = buf.length;
-    descs[1].type = IO_REGBUF_TYPE_EMPTY;
+    descs[0] = uaddrDesc(buf[]);
+    assert(io.registerBuffersUpdate(0, descs[]) == -EINVAL);
+}
 
-    io_uring_rsrc_update2 up;
-    up.flags = IORING_RSRC_UPDATE_EXTENDED;
-    up.data = cast(ulong)cast(void*)&descs[0];
-    up.nr = 2;
-    r = () @trusted {
-        return syscall(SYS_io_uring_register, io.fd, cast(uint)RegisterOpCode.REGISTER_BUFFERS_UPDATE,
-            &up, cast(uint)up.sizeof);
-    }();
+@("registerBuffersUpdate: user memory and empty descriptors")
+unittest
+{
+    Uring io;
+    assert(io.setup(4) >= 0, "Error initializing IO");
+    if (!(io.params.features & SetupFeatures.REGBUF_TYPES)) return;
 
-    if (io.params.features & SetupFeatures.REGBUF_TYPES)
-        assert(r == 2, "extended buffer update");
-    else
-        assert(r == -1 && errno == EINVAL, "flags accepted without IORING_FEAT_REGBUF_TYPES");
+    ubyte[4096] buf;
+    io_uring_regbuf_desc[2] descs;
+    descs[0] = uaddrDesc(buf[]);
+    assert(io.registerBuffersUpdate(0, descs[]) == -ENXIO, "no buffer table");
+
+    assert(sparseBufferTable(io, 4) == 0, "sparse buffer table");
+    assert(io.registerBuffersUpdate(1, descs[]) == 2, "update of slots 1 and 2");
+
+    auto fname = getTestFileName!"buffers_update_test";
+    auto fd = open(&fname[0], O_CREAT | O_RDWR, 0x1a4);
+    assert(fd >= 0);
+    scope (exit) { close(fd); unlink(&fname[0]); }
+    ubyte[16] payload = [1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16];
+    assert(write(fd, &payload[0], payload.length) == payload.length);
+
+    assert(readFixed(io, fd, buf[0..payload.length], 1) == payload.length, "read into slot 1");
+    assert(buf[0..payload.length] == payload[]);
+    assert(readFixed(io, fd, buf[0..payload.length], 2) == -EFAULT, "slot 2 is empty");
+
+    // the kernel stops at the first descriptor it refuses
+    descs[1].type = 0xff;
+    assert(io.registerBuffersUpdate(2, descs[]) == 1, "partial update");
+    buf[] = 0;
+    assert(readFixed(io, fd, buf[0..payload.length], 2) == payload.length, "read into slot 2");
+    assert(buf[0..payload.length] == payload[]);
+
+    // an empty descriptor removes the buffer
+    io_uring_regbuf_desc[1] empty;
+    assert(io.registerBuffersUpdate(1, empty[]) == 1, "clear slot 1");
+    assert(readFixed(io, fd, buf[0..payload.length], 1) == -EFAULT, "slot 1 is empty");
+}
+
+@("registerBuffersUpdate: tags")
+unittest
+{
+    Uring io;
+    assert(io.setup(4) >= 0, "Error initializing IO");
+    if (!(io.params.features & SetupFeatures.REGBUF_TYPES)) return;
+    assert(sparseBufferTable(io, 2) == 0, "sparse buffer table");
+
+    ubyte[4096] buf;
+    io_uring_regbuf_desc[1] desc;
+    ulong[1] tag = [0xbeef];
+
+    assert(io.registerBuffersUpdate(0, desc[], tag[]) == -EINVAL, "tag of an empty descriptor");
+
+    desc[0] = uaddrDesc(buf[]);
+    assert(io.registerBuffersUpdate(0, desc[], tag[]) == 1, "tagged buffer");
+    assert(io.empty, "no CQE while the buffer is registered");
+
+    // the tag comes back in a CQE once the buffer is gone
+    io_uring_regbuf_desc[1] empty;
+    assert(io.registerBuffersUpdate(0, empty[]) == 1, "clear slot 0");
+    assert(io.wait(1) >= 0);
+    assert(io.front.user_data == 0xbeef && io.front.res == 0, "tag CQE");
+    io.popFront();
+}
+
+@("registerBuffersUpdate: table of registerBuffers")
+unittest
+{
+    Uring io;
+    assert(io.setup(4) >= 0, "Error initializing IO");
+    if (!(io.params.features & SetupFeatures.REGBUF_TYPES)) return;
+
+    ubyte[4096] buf, other;
+    assert(io.registerBuffers(buf[]) == 0);
+    io_uring_regbuf_desc[1] desc;
+    desc[0] = uaddrDesc(other[]);
+    assert(io.registerBuffersUpdate(0, desc[]) == 1);
+    assert(io.unregisterBuffers() == 0);
 }
 
 @("SQE attribute fields overlay addr3")
@@ -457,6 +513,37 @@ unittest
 }
 
 private:
+
+// `IORING_REGISTER_BUFFERS2` with `IORING_RSRC_REGISTER_SPARSE`, which `registerRsrc` can't ask for
+int sparseBufferTable(ref Uring io, uint nr)
+{
+    io_uring_rsrc_register reg;
+    reg.nr = nr;
+    reg.flags = IORING_RSRC_REGISTER_SPARSE;
+    return syscall(SYS_io_uring_register, io.fd, cast(uint)RegisterOpCode.REGISTER_BUFFERS2,
+        &reg, cast(uint)reg.sizeof);
+}
+
+io_uring_regbuf_desc uaddrDesc(ubyte[] buf)
+{
+    io_uring_regbuf_desc desc;
+    desc.type = IO_REGBUF_TYPE_UADDR;
+    desc.uaddr = cast(ulong)cast(void*)buf.ptr;
+    desc.size = buf.length;
+    return desc;
+}
+
+// result of a `READ_FIXED` from the start of the file
+int readFixed(ref Uring io, int fd, ubyte[] buf, ushort bufIndex)
+{
+    io.putWith!((ref SubmissionEntry e, int f, ubyte[] b, ushort idx) { e.prepReadFixed(f, 0, b, idx); })
+        (fd, buf, bufIndex);
+    assert(io.submit(1) == 1);
+    assert(io.wait(1) >= 0);
+    immutable res = io.front.res;
+    io.popFront();
+    return res;
+}
 
 extern (C) int syscall(int sysno, ...) nothrow @nogc;
 enum SYS_io_uring_register = 427;
