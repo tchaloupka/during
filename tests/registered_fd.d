@@ -367,6 +367,8 @@ unittest
         if (r != -EBADF) return fail(t, r);
         r = t.ring.unregisterBuffers(); // the buffers stay registered for the owner
         if (r != -EBADF) return fail(t, r);
+        r = t.ring.registerBuffers(t.buf);
+        if (r != -EBADF) return fail(t, r);
         int[1] fds = [-1];
         r = t.ring.registerFiles(fds[]);
         if (r != -EBADF) return fail(t, r);

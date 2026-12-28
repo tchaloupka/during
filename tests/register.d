@@ -470,8 +470,8 @@ unittest
     Uring io;
     assert(io.setup(4) >= 0, "Error initializing IO");
     if (io.params.features & SetupFeatures.REGBUF_TYPES) return;
-    if (io.registerBuffersSparse(2) < 0) return; // no sparse buffer tables (before Linux 5.19)
 
+    // refused before the kernel looks for a buffer table
     ubyte[4096] buf;
     io_uring_regbuf_desc[2] descs;
     descs[0] = uaddrDesc(buf[]);
@@ -587,7 +587,8 @@ unittest
 {
     Uring io;
     assert(io.setup(4) >= 0, "Error initializing IO");
-    if (io.registerBuffersSparse(2) < 0) return; // no sparse buffer tables (before Linux 5.19)
+    if (!checkKernelVersion(5, 19)) return; // IORING_RSRC_REGISTER_SPARSE
+    assert(io.registerBuffersSparse(2) == 0);
 
     ubyte[4096] buf;
     assert(io.registerBuffers(buf[]) == -EBUSY, "there is a table already");
@@ -605,9 +606,7 @@ unittest
 
     ubyte[4096] buf;
     assert(src.registerBuffers(buf[]) == 0);
-    immutable cr = dst.cloneBuffers(src);
-    if (cr == -EINVAL || cr == -EOPNOTSUPP) return; // kernel without clone_buffers
-    assert(cr == 0, "cloneBuffers");
+    assert(dst.cloneBuffers(src) == 0, "cloneBuffers");
     assert(dst.unregisterBuffers() == 0, "the clone");
 
     // the source keeps its table
