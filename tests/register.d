@@ -403,6 +403,47 @@ unittest
     assert(data.sqe_flags & SubmissionEntryFlags.IO_LINK, "sqe_flags");
 }
 
+// Extended buffer update (`IORING_RSRC_UPDATE_EXTENDED`, Linux 7.4): checks `io_uring_regbuf_desc`
+// and `io_uring_rsrc_update2.flags` against the running kernel. Older kernels have a reserved
+// field in place of the flags and must refuse them. No `Uring` helper sets the flags, hence
+// the raw syscalls.
+@("extended buffer update (io_uring_regbuf_desc)")
+unittest
+{
+    Uring io;
+    assert(io.setup(4) >= 0, "Error initializing IO");
+
+    io_uring_rsrc_register reg;
+    reg.nr = 2;
+    reg.flags = IORING_RSRC_REGISTER_SPARSE;
+    auto r = () @trusted {
+        return syscall(SYS_io_uring_register, io.fd, cast(uint)RegisterOpCode.REGISTER_BUFFERS2,
+            &reg, cast(uint)reg.sizeof);
+    }();
+    if (r < 0) return; // no sparse buffer tables (before Linux 5.19)
+
+    ubyte[4096] buf;
+    io_uring_regbuf_desc[2] descs;
+    descs[0].type = IO_REGBUF_TYPE_UADDR;
+    descs[0].uaddr = cast(ulong)cast(void*)&buf[0];
+    descs[0].size = buf.length;
+    descs[1].type = IO_REGBUF_TYPE_EMPTY;
+
+    io_uring_rsrc_update2 up;
+    up.flags = IORING_RSRC_UPDATE_EXTENDED;
+    up.data = cast(ulong)cast(void*)&descs[0];
+    up.nr = 2;
+    r = () @trusted {
+        return syscall(SYS_io_uring_register, io.fd, cast(uint)RegisterOpCode.REGISTER_BUFFERS_UPDATE,
+            &up, cast(uint)up.sizeof);
+    }();
+
+    if (io.params.features & SetupFeatures.REGBUF_TYPES)
+        assert(r == 2, "extended buffer update");
+    else
+        assert(r == -1 && errno == EINVAL, "flags accepted without IORING_FEAT_REGBUF_TYPES");
+}
+
 @("SQE attribute fields overlay addr3")
 unittest
 {

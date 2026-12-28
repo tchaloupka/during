@@ -5,6 +5,14 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+
+### Added
+
+- Definitions synced with Linux 7.4: `SetupFeatures.REGBUF_TYPES`, `io_uring_rsrc_update2.flags`
+  (was a private reserved field) with `IORING_RSRC_UPDATE_EXTENDED`, `io_uring_regbuf_desc` and
+  `IO_REGBUF_TYPE_EMPTY`, `IO_REGBUF_TYPE_UADDR`, `IO_REGBUF_TYPE_DMABUF`.
+
 ## [0.8.1] - 2026-12-18
 
 ### Fixed

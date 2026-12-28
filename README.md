@@ -18,7 +18,7 @@ Main features:
   * range interface to submit and receive operations
   * helper functions to prepare operations
   * chainable function calls
-* up to date with Linux 7.3 — full opcode and register-opcode parity
+* up to date with Linux 7.4 — full opcode and register-opcode parity
   (zero-copy networking, futex, socket lifecycle, vectored-fixed I/O, pipe, SQE128,
   bundles, wait registration, ring resize, buffer cloning, NAPI, BPF filter, …)
 
