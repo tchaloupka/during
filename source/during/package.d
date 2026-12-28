@@ -1140,6 +1140,50 @@ struct Uring
     }
 
     /**
+     * Updates registered buffers with typed descriptors (`IORING_RSRC_UPDATE_EXTENDED` of
+     * `IORING_REGISTER_BUFFERS_UPDATE`): user memory (`IO_REGBUF_TYPE_UADDR`), a dma-buf
+     * (`IO_REGBUF_TYPE_DMABUF`), or nothing, which removes the buffer from its slot
+     * (`IO_REGBUF_TYPE_EMPTY`).
+     *
+     * The buffer table must exist already (`registerBuffers`, or `registerRsrc` with
+     * `REGISTER_BUFFERS2`). A table that wasn't made by `registerBuffers` is released with the
+     * ring, `unregisterBuffers` doesn't know about it.
+     *
+     * In a descriptor, `flags` and the reserved fields must be zero, and so must `dmabuf_fd` and
+     * `target_fd` unless it's a dma-buf. `uaddr` and `size` are only for user memory and must be
+     * zero in the other types (a dma-buf is registered whole). An empty one can't have a nonzero
+     * tag. The memory of the buffers isn't checked here and must stay valid as long as it's
+     * registered, hence `@system`.
+     *
+     * Params:
+     *   off = index of the first buffer to update
+     *   descs = descriptors of the new buffers
+     *   tags = tags of the new buffers, as many as `descs`, or none. Zero is no tag, any other
+     *          comes back as `user_data` of a CQE once the buffer is replaced or removed and
+     *          no request uses it.
+     *
+     * Returns: number of updated buffers, `-errno` on error. The kernel stops at the first
+     *          descriptor it refuses and reports the error only when it's the first one, so
+     *          compare the number with `descs.length`. `-EINVAL` on kernels without
+     *          `SetupFeatures.REGBUF_TYPES`, `-ENXIO` without a buffer table.
+     *
+     * Note: Available from Linux 7.4
+     */
+    int registerBuffersUpdate(uint off, const(io_uring_regbuf_desc)[] descs, const(ulong)[] tags = null) @system
+    in (payload !is null, "Uring hasn't been initialized yet")
+    in (descs.length > 0 && descs.length < uint.max, "Invalid number of buffers")
+    in (tags.length == 0 || tags.length == descs.length, "Different array lengths")
+    {
+        io_uring_rsrc_update2 u;
+        u.offset = off;
+        u.flags = IORING_RSRC_UPDATE_EXTENDED;
+        u.data = cast(ulong)descs.ptr;
+        u.tags = tags.length ? cast(ulong)tags.ptr : 0;
+        u.nr = cast(uint)descs.length;
+        return payload.doRegister(RegisterOpCode.REGISTER_BUFFERS_UPDATE, &u, u.sizeof);
+    }
+
+    /**
      * Register a feature whitelist. Attempting to call any operations which are not whitelisted
      * will result in an error.
      *

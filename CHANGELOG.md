@@ -9,6 +9,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- `registerBuffersUpdate` (`IORING_RSRC_UPDATE_EXTENDED`, Linux 7.4): updates registered buffers
+  with `io_uring_regbuf_desc` descriptors (user memory, dma-buf, or an empty slot), with or
+  without tags.
 - Definitions synced with Linux 7.4: `SetupFeatures.REGBUF_TYPES`, `io_uring_rsrc_update2.flags`
   (was a private reserved field) with `IORING_RSRC_UPDATE_EXTENDED`, `io_uring_regbuf_desc` and
   `IO_REGBUF_TYPE_EMPTY`, `IO_REGBUF_TYPE_UADDR`, `IO_REGBUF_TYPE_DMABUF`.

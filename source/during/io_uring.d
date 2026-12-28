@@ -2120,8 +2120,8 @@ struct io_uring_regbuf_desc
 {
     uint        type;           /// `IO_REGBUF_TYPE_*`
     uint        flags;          /// must be 0
-    ulong       size;
-    ulong       uaddr;
+    ulong       size;           /// `IO_REGBUF_TYPE_UADDR` only, otherwise must be 0
+    ulong       uaddr;          /// `IO_REGBUF_TYPE_UADDR` only, otherwise must be 0
     int         dmabuf_fd;      /// `IO_REGBUF_TYPE_DMABUF` only, otherwise must be 0 (not -1)
     int         target_fd;      /// `IO_REGBUF_TYPE_DMABUF` only, otherwise must be 0 (not -1)
     ulong[6]    __resv;
