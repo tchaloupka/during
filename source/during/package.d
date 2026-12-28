@@ -747,7 +747,7 @@ struct Uring
     }
 
     /**
-     * Register single buffer to be mapped into the kernel for faster buffered operations.
+     * Registers buffers to be mapped into the kernel for faster buffered operations.
      *
      * To use the buffers, the application must specify the fixed variants for of operations,
      * `READ_FIXED` or `WRITE_FIXED` in the `SubmissionEntry` also with used `buf_index` set
@@ -757,11 +757,11 @@ struct Uring
      * unregistering the existing buffers, and then issuing a new call to io_uring_register() with
      * the new buffers.
      *
-     * Params:
-     *   buffer = Buffers to be registered
-     *
      * The buffers must stay valid as long as they are registered; the slices themselves aren't
      * needed after the call.
+     *
+     * Params:
+     *   buffers = Buffers to be registered
      *
      * Returns: On success, returns 0. On error, `-errno` is returned: `-EBUSY` when the ring has
      *          a buffer table already, however it was made.
@@ -803,7 +803,7 @@ struct Uring
 
     /**
      * Releases the buffer table of the `io_uring` instance, whichever call made it
-     * (`registerBuffers`, `registerRsrc`, `cloneBuffers`).
+     * (`registerBuffers`, `registerBuffersSparse`, `registerRsrc`, `cloneBuffers`).
      *
      * An application need not unregister buffers explicitly before shutting down the io_uring instance.
      *
@@ -1089,8 +1089,8 @@ struct Uring
      * Params: nr = number of slots, at most 1048576
      *
      * Returns: On success, returns 0. On error, `-errno` is returned: `-EINVAL` for no slots
-     *          and on kernels that don't know sparse tables, `-EMFILE` for more slots than the
-     *          limit of open files (`RLIMIT_NOFILE`) allows, `-EBUSY` when the ring has a file
+     *          and on kernels that don't know sparse tables, `-EMFILE` for more slots than 1048576
+     *          or than the limit of open files (`RLIMIT_NOFILE`) allows, `-EBUSY` when the ring has a file
      *          table already.
      *
      * Note: Available from Linux 5.19
@@ -1185,8 +1185,8 @@ struct Uring
      * (`IO_REGBUF_TYPE_DMABUF`), or nothing, which removes the buffer from its slot
      * (`IO_REGBUF_TYPE_EMPTY`).
      *
-     * The buffer table must exist already (`registerBuffers`, or `registerRsrc` with
-     * `REGISTER_BUFFERS2`).
+     * The buffer table must exist already (`registerBuffers`, `registerBuffersSparse`,
+     * `registerRsrc` with `REGISTER_BUFFERS2` or `cloneBuffers`).
      *
      * In a descriptor, `flags` and the reserved fields must be zero, and so must `dmabuf_fd` and
      * `target_fd` unless it's a dma-buf. `uaddr` and `size` are only for user memory and must be

@@ -39,8 +39,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   `unregisterBuffers` return its error where they used to return `-EBUSY` or `-ENXIO` before
   the call (`-EACCES` on a ring whose restrictions forbid the call, `-EBADF` for
   `registerBuffers` on another thread than the owner of a `REGISTERED_FD_ONLY` ring), and on
-  Linux before 5.13 both wait for the requests in flight even when they then fail (before 6.13
-  `unregisterBuffers` waits for those using registered buffers or files).
+  Linux before 5.13 both wait for the requests in flight even when they then fail.
   `registerBuffers` doesn't keep an allocation for the time of the registration.
 
 ## [0.8.1] - 2026-12-18
