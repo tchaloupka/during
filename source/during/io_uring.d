@@ -6,7 +6,7 @@
  *      https://github.com/torvalds/linux/blob/master/include/uapi/linux/io_uring/query.h
  *      https://github.com/torvalds/linux/blob/master/include/uapi/linux/io_uring/bpf_filter.h
  *
- * Last changes from: c03c1a14507dfaf8b856c2608f9ac216021fc222 (20261018, v7.3)
+ * Last changes from: 87b69755cfd30f028f8f8822a7f1ea88036f7d88 (20261220, v7.4)
  */
 module during.io_uring;
 
@@ -1467,6 +1467,11 @@ enum SetupFeatures : uint
     /// The kernel can be told (via `io_uring_set_iowait`) not to account a ring's blocking
     /// reads as iowait.
     NO_IOWAIT = 1U << 17,
+
+    /// `IORING_FEAT_REGBUF_TYPES` (from Linux 7.4)
+    /// Registered buffers can be updated with typed descriptors (`io_uring_regbuf_desc`,
+    /// `IORING_RSRC_UPDATE_EXTENDED`).
+    REGBUF_TYPES = 1U << 18,
 }
 
 /**
@@ -2073,7 +2078,7 @@ static assert(io_uring_rsrc_update.sizeof == 16);
 struct io_uring_rsrc_update2
 {
     uint    offset;
-    private uint resv;
+    uint    flags;                      /// from Linux 7.4 - `IORING_RSRC_UPDATE_EXTENDED`
     ulong   data;
     ulong   tags;
     uint    nr;
@@ -2081,6 +2086,48 @@ struct io_uring_rsrc_update2
 }
 
 static assert(io_uring_rsrc_update2.sizeof == 32);
+static assert(io_uring_rsrc_update2.flags.offsetof == 4);
+
+/**
+ * `io_uring_rsrc_update2.flags` (`enum io_uring_rsrc_reg_flags`): use the extended descriptor
+ * format for buffer updates, `data` then points to an array of `io_uring_regbuf_desc` instead
+ * of `iovec`.
+ *
+ * Note: Available from Linux 7.4
+ */
+enum IORING_RSRC_UPDATE_EXTENDED = 1U << 1;
+
+/// `IO_REGBUF_TYPE_EMPTY` (from Linux 7.4) - `io_uring_regbuf_desc.type`
+/// (`enum io_uring_regbuf_type`): removes the buffer without installing a new one
+/// (`uaddr` and `size` must be 0).
+enum IO_REGBUF_TYPE_EMPTY = 0;
+
+/// `IO_REGBUF_TYPE_UADDR` (from Linux 7.4) - `io_uring_regbuf_desc.type`: user memory at
+/// `uaddr` of `size` bytes.
+enum IO_REGBUF_TYPE_UADDR = 1;
+
+/// `IO_REGBUF_TYPE_DMABUF` (from Linux 7.4) - `io_uring_regbuf_desc.type`: a dma-buf
+/// (`dmabuf_fd`).
+enum IO_REGBUF_TYPE_DMABUF = 2;
+
+/**
+ * Extended descriptor of a registered buffer, the element `io_uring_rsrc_update2.data` points
+ * to with `IORING_RSRC_UPDATE_EXTENDED`.
+ *
+ * Note: Available from Linux 7.4
+ */
+struct io_uring_regbuf_desc
+{
+    uint        type;           /// `IO_REGBUF_TYPE_*`
+    uint        flags;          /// must be 0
+    ulong       size;
+    ulong       uaddr;
+    int         dmabuf_fd;      /// `IO_REGBUF_TYPE_DMABUF` only, otherwise must be 0 (not -1)
+    int         target_fd;      /// `IO_REGBUF_TYPE_DMABUF` only, otherwise must be 0 (not -1)
+    ulong[6]    __resv;
+}
+
+static assert(io_uring_regbuf_desc.sizeof == 80);
 
 /// Header the kernel prepends to the buffer of an `IORING_OP_RECVMSG` request issued with
 /// `IORING_RECVSEND_MULTISHOT`, describing how to locate name/control/payload in the buffer.
