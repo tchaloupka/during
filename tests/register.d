@@ -134,12 +134,70 @@ unittest
             }
             else throw new Exception("kernel may not support IORING_REGISTER_FILES_UPDATE");
         }
-        else assert(ret == 0);
+        else assert(ret == 1);
     }
 
     // unregister files
     ret = io.unregisterFiles();
     assert(ret == 0);
+}
+
+@("registerFilesUpdate returns the number of updated files")
+unittest
+{
+    if (!checkKernelVersion(5, 5)) return; // IORING_REGISTER_FILES_UPDATE
+
+    Uring io;
+    assert(io.setup(4) >= 0, "Error initializing IO");
+
+    immutable zero = open("/dev/zero", O_RDONLY);
+    assert(zero >= 0);
+    scope (exit) close(zero);
+
+    int[2] upd;
+    upd[0] = zero;
+    upd[1] = zero;
+    assert(io.registerFilesUpdate(0, upd[]) == -ENXIO, "no file table");
+
+    int[3] files;
+    files[0] = -1;
+    files[1] = -1;
+    files[2] = -1;
+    assert(io.registerFiles(files[]) == 0);
+
+    assert(io.registerFilesUpdate(1, upd[]) == 2, "slots 1 and 2");
+    assert(io.registerFilesUpdate(2, upd[]) == -EINVAL, "out of the table");
+
+    // the kernel stops at the first descriptor it refuses
+    upd[1] = int.max;
+    assert(io.registerFilesUpdate(0, upd[]) == 1, "partial update");
+    upd[0] = int.max;
+    assert(io.registerFilesUpdate(1, upd[]) == -EBADF, "nothing updated");
+
+    // slot 0 holds the file
+    ubyte[16] buf = 0xff;
+    iovec v;
+    v.iov_base = cast(void*)&buf[0];
+    v.iov_len = buf.length;
+    immutable ret = io.putWith!((ref SubmissionEntry e, ref iovec v)
+        {
+            e.prepReadv(0, v, 0);
+            e.flags = SubmissionEntryFlags.FIXED_FILE;
+        })(v)
+        .submit(1);
+    assert(ret == 1);
+    assert(io.front.res == buf.length);
+    io.popFront();
+    foreach (b; buf) assert(b == 0);
+
+    // entries that clear or skip a slot count as well
+    if (checkKernelVersion(5, 12))
+    {
+        upd[0] = IORING_REGISTER_FILES_SKIP;
+        upd[1] = -1;
+        assert(io.registerFilesUpdate(0, upd[]) == 2, "skip and clear");
+    }
+    assert(io.unregisterFiles() == 0);
 }
 
 @("eventfd")

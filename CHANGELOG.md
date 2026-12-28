@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Breaking
+
+- `registerFilesUpdate` returns the number of updated files, as its documentation said and as
+  `registerRsrcUpdate` does. It used to return 0, so a partial update looked like a success.
+  Code that takes the result for success with `== 0`, `!= 0` or `if (r)` must change to
+  `r < 0` for an error and compare the number with `fds.length`.
+
 ### Added
 
 - `registerBuffersUpdate` (`IORING_RSRC_UPDATE_EXTENDED`, Linux 7.4): updates registered buffers

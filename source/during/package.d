@@ -854,38 +854,35 @@ struct Uring
         return 0;
     }
 
-    /*
+    /**
      * Register an update for an existing file set. The updates will start at
      * `off` in the original array.
      *
-     * Use `-1` as a file descriptor to mark it as reserved in the array.
+     * Use `-1` as a file descriptor to mark it as reserved in the array, and
+     * `IORING_REGISTER_FILES_SKIP` (from Linux 5.12) to leave it as it is.
      *
      * Params:
      *      off = offset to the original registered files to be updated
-     *      files = array of file descriptors to update with
+     *      fds = array of file descriptors to update with
      *
-     * Returns: number of files updated on success, -errno on failure.
+     * Returns: number of files updated on success, `-errno` on failure. The kernel stops at the
+     *          first descriptor it refuses and reports the error only when it's the first one,
+     *          so compare the number with `fds.length`; entries of `-1` and
+     *          `IORING_REGISTER_FILES_SKIP` count too. What the slot of the refused descriptor
+     *          holds then depends on the kernel: older ones empty it, newer ones (mainline
+     *          from Linux 7.4) leave it as it was.
+     *
+     * Note: Available from Linux 5.5
      */
     int registerFilesUpdate(uint off, const(int)[] fds) @trusted
     in (payload !is null, "Uring hasn't been initialized yet")
     in (fds.length, "No file descriptors provided to update")
     in (fds.length < uint.max, "Too many file descriptors")
     {
-        struct Update // represents io_uring_files_update (obsolete) or io_uring_rsrc_update
-        {
-            uint offset;
-            uint _resv;
-            ulong data;
-        }
-
-        static assert (Update.sizeof == 16);
-
-        Update u = { offset: off, data: cast(ulong)&fds[0] };
-        immutable r = payload.doRegister(
-            RegisterOpCode.REGISTER_FILES_UPDATE,
-            &u, cast(uint)fds.length);
-        if (_expect(r < 0, false)) return r;
-        return 0;
+        io_uring_rsrc_update u;
+        u.offset = off;
+        u.data = cast(ulong)&fds[0];
+        return payload.doRegister(RegisterOpCode.REGISTER_FILES_UPDATE, &u, cast(uint)fds.length);
     }
 
     /**
